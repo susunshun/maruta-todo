@@ -1,0 +1,20 @@
+node_modules/
+dist/
+release/
+Michi Data/
+*.log
+work/
+
+*.enc
+slack-mcp.json
+
+.DS_Store
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.sqlite.*
+*.db
+*.db-*
+auth.json

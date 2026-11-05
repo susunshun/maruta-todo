@@ -1,0 +1,25 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {createRequire} from 'node:module';
+import {execFileSync} from 'node:child_process';
+const require=createRequire(import.meta.url);
+if(process.platform!=='darwin')throw new Error('Macで実行してください。');
+const metadata=JSON.parse(fs.readFileSync('package.json','utf8'));
+const electronBinary=require('electron');
+const sourceBundle=path.resolve(electronBinary,'../../..');
+const target=path.resolve('release/Maruta TODO.app');
+if(fs.existsSync(target))throw new Error('release/Maruta TODO.app がすでにあります。別の場所へ移してから実行してください。');
+fs.mkdirSync('release',{recursive:true});fs.cpSync(sourceBundle,target,{recursive:true,verbatimSymlinks:true});
+const appDir=path.join(target,'Contents/Resources/app');fs.mkdirSync(appDir,{recursive:true});
+fs.copyFileSync('THIRD-PARTY-NOTICES.txt',path.join(appDir,'THIRD-PARTY-NOTICES.txt'));
+for(const name of ['electron','dist'])fs.cpSync(name,path.join(appDir,name),{recursive:true});
+const sqlRoot=path.dirname(path.dirname(require.resolve('sql.js')));
+fs.cpSync(sqlRoot,path.join(appDir,'node_modules/sql.js'),{recursive:true});
+fs.writeFileSync(path.join(appDir,'package.json'),JSON.stringify({name:metadata.name,version:metadata.version,main:'electron/main.cjs'}));
+fs.renameSync(path.join(target,'Contents/MacOS/Electron'),path.join(target,'Contents/MacOS/Maruta'));
+fs.copyFileSync('assets/Maruta.icns',path.join(target,'Contents/Resources/Maruta.icns'));
+const info=path.join(target,'Contents/Info.plist');
+execFileSync('/usr/bin/python3',['-c',`import plistlib,sys\np=sys.argv[1]\nwith open(p,'rb') as f: d=plistlib.load(f)\nd.update(CFBundleIconFile='Maruta.icns',CFBundleExecutable='Maruta',CFBundleName='Maruta TODO',CFBundleDisplayName='Maruta TODO',CFBundleIdentifier='local.michi.todo.prototype',CFBundleShortVersionString=sys.argv[2],CFBundleVersion=sys.argv[2],NSHumanReadableCopyright='Maruta TODO prototype')\nwith open(p,'wb') as f: plistlib.dump(d,f)`,info,metadata.version]);
+// 開発用のad-hoc署名。Developer IDによる署名・公証ではない。
+execFileSync('/usr/bin/codesign',['--force','--deep','--sign','-',target],{stdio:'inherit'});
+console.log(target);
