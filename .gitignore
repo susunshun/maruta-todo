@@ -18,3 +18,11 @@ slack-mcp.json
 *.db
 *.db-*
 auth.json
+
+backup-settings.json
+maruta-auto-*.json
+maruta-manual-*.json
+maruta-before-import-*.json
+
+# Ignore a development symlink to an existing dependency installation.
+node_modules

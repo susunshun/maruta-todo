@@ -6,6 +6,7 @@ const initSqlJs = require('sql.js');
 const {text, fields, validateProposal} = require('./validation.cjs');
 const {DEFAULT_LANES,normalizeLanes}=require('./lanes.cjs');
 const {sourceKey,safePermalink}=require('./slack.cjs');
+const {prepareImport}=require('./import-json.cjs');
 const now = () => new Date().toISOString();
 class Store {
   static async open(file, {seed = true} = {}) {
@@ -235,6 +236,33 @@ class Store {
       messages:this.all('SELECT * FROM messages WHERE conversation_id=? ORDER BY rowid',[c.id]),
       proposals:this.all('SELECT * FROM proposals WHERE conversation_id=? ORDER BY rowid DESC LIMIT 12',[c.id]).map(p=>({...p,operations:JSON.parse(p.operations).map(op=>this.withoutSubtaskStatus(op,false)),appliedIndices:JSON.parse(p.applied_indices??'[]'),snapshot:undefined})),
       history:this.all('SELECT id,label,undone,created_at FROM changes WHERE project_id=? ORDER BY rowid DESC LIMIT 8',[projectId])};
+  }
+  exportProject(projectId){
+    this.project(projectId);
+    const tasks=this.all('SELECT t.* FROM tasks t LEFT JOIN task_positions p ON p.task_id=t.id WHERE t.project_id=? ORDER BY COALESCE(p.position,t.rowid),t.created_at,t.rowid',[projectId]).map(t=>{if(t.parent_id)delete t.status;return t;});
+    return {project:this.one('SELECT * FROM projects WHERE id=?',[projectId]),lanes:this.lanes(projectId),tasks};
+  }
+  exportBackup(exportedAt=new Date().toISOString()){
+    return {format:'maruta-todo-backup',version:1,exportedAt,projects:this.all('SELECT id FROM projects ORDER BY rowid').map(p=>this.exportProject(p.id))};
+  }
+  importJSON(value){
+    const plan=prepareImport(value);
+    return this.transaction(()=>{
+      const ids=[],names=new Set(this.all('SELECT name FROM projects').map(p=>p.name));
+      for(const p of plan.projects){
+        const id=randomUUID(),laneMap=new Map(p.lanes.map(l=>[l.id,randomUUID()])),taskMap=new Map();
+        let name=p.name.slice(0,48)+'（インポート）',n=2;
+        while(names.has(name))name=p.name.slice(0,43)+'（インポート '+n+++'）';names.add(name);
+        this.run('INSERT INTO projects(id,name,color) VALUES(?,?,?)',[id,name,p.color]);ids.push(id);
+        p.lanes.forEach((l,i)=>this.run('INSERT INTO lanes VALUES(?,?,?,?,?,?)',[id,laneMap.get(l.id),l.name,l.color,l.is_done,i]));
+        for(const t of p.ordered){
+          const task=this.insertTask(id,{...t.data,...t.parentId?{}:{status:laneMap.get(t.data.status)}},t.parentId?taskMap.get(t.parentId):null);taskMap.set(t.id,task.id);
+          this.run('UPDATE tasks SET deleted=?,created_at=?,updated_at=? WHERE id=?',[t.deleted,t.createdAt??task.created_at,t.updatedAt??task.updated_at,task.id]);
+        }
+        p.tasks.forEach((t,i)=>this.run('UPDATE task_positions SET position=? WHERE task_id=?',[i+1,taskMap.get(t.id)]));
+      }
+      return {...plan.summary,projectIds:ids};
+    });
   }
   close(){this.db.close();}
 }

@@ -1,0 +1,54 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {Store}=require('../electron/store.cjs');const {prepareImport,MAX_BYTES}=require('../electron/import-json.cjs');const {JsonImportService}=require('../electron/json-import-service.cjs');const {BackupService,writeSnapshot}=require('../electron/backups.cjs');
+async function fixture(t){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'maruta-backup-'));const store=await Store.open(path.join(dir,'test.sqlite'),{seed:false});t.after(()=>{store.close();fs.rmSync(dir,{recursive:true,force:true});});return {store,dir};}
+function add(store,title,extra={}){return store.addTask({projectId:'inbox',title,...extra});}
+const clone=v=>JSON.parse(JSON.stringify(v));
+test('legacy project JSON imports custom lanes, nesting, order and archives without modifying originals',async t=>{
+ const {store:s}=await fixture(t);const lanes=s.lanes('inbox').map(l=>({...l,name:l.id==='todo'?'受付':l.name}));s.saveLanes({projectId:'inbox',version:1,lanes});
+ const a=add(s,'A',{notes:'メモ',dueDate:'2026-12-10',estimateMinutes:30,priority:'high'}),b=add(s,'B'),c=add(s,'child',{parentId:a.id}),g=add(s,'grandchild',{parentId:c.id}),arch=add(s,'archived');s.archiveTask({id:arch.id,version:arch.version});s.moveTask({id:b.id,version:b.version,status:'todo',beforeId:a.id});
+ const before=s.all('select * from tasks order by rowid'),legacy={exportedAt:new Date().toISOString(),...s.exportProject('inbox')};
+ const result=s.importJSON(legacy);assert.equal(result.tasks,5);assert.equal(result.archived,1);const project=result.projectIds[0];assert.notEqual(project,'inbox');assert.equal(s.lanes(project)[0].name,'受付');assert.notEqual(s.lanes(project)[0].id,'todo');
+ const imported=s.tasks(project);assert.deepEqual(imported.filter(t=>!t.parent_id).map(t=>t.title),['B','A']);const root=imported.find(t=>t.title==='A'),child=imported.find(t=>t.title==='child');assert.equal(child.parent_id,root.id);assert.equal(imported.find(t=>t.title==='grandchild').parent_id,child.id);assert.equal(root.notes,a.notes);assert.equal(root.due_date,a.due_date);assert.equal(root.estimate_minutes,a.estimate_minutes);assert.equal(s.exportProject(project).tasks.find(t=>t.title==='archived').deleted,1);
+ assert.deepEqual(s.all('select * from tasks where project_id=? order by rowid',['inbox']),before);assert.ok(!s.state(project,'demo').tasks.find(t=>t.id===child.id).status);
+ const again=s.importJSON(legacy);assert.notEqual(again.projectIds[0],project);assert.notEqual(s.one('select name from projects where id=?',[project]).name,s.one('select name from projects where id=?',[again.projectIds[0]]).name);
+});
+test('workspace JSON round-trips all projects but excludes conversations and settings',async t=>{
+ const {store:s}=await fixture(t);add(s,'one');const id=s.addProject('another');s.addTask({projectId:id,title:'two'});s.setSettings({privateTest:'synthetic-secret'});const c=s.conversation('inbox','demo');s.message(c.id,'user','synthetic-conversation');const backup=s.exportBackup();const raw=JSON.stringify(backup);assert.ok(!raw.includes('synthetic-secret'));assert.ok(!raw.includes('synthetic-conversation'));assert.equal(backup.projects.length,2);const result=s.importJSON(backup);assert.equal(result.projects,2);assert.equal(result.tasks,2);assert.equal(s.tasks(result.projectIds[1])[0].title,'two');
+});
+test('malformed later project, duplicate IDs, cycles, missing parents, invalid lanes and dates are atomic failures',async t=>{
+ const {store:s}=await fixture(t);add(s,'root');const initial=s.exportBackup();const count=s.all('select * from projects').length;
+ const variants=[];let v;
+ v=clone(initial);v.projects.push({...clone(v.projects[0]),tasks:[{title:'no id'}]});variants.push(v);
+ v=clone(initial);v.projects[0].tasks.push(clone(v.projects[0].tasks[0]));variants.push(v);
+ v=clone(initial);v.projects[0].tasks[0].parent_id=v.projects[0].tasks[0].id;variants.push(v);
+ v=clone(initial);v.projects[0].tasks[0].parent_id='missing';variants.push(v);
+ v=clone(initial);v.projects[0].tasks[0].status='missing';variants.push(v);
+ v=clone(initial);v.projects[0].tasks[0].due_date='2026-02-30';variants.push(v);
+ v=clone(initial);v.projects[0].lanes[0].name=v.projects[0].lanes[1].name;variants.push(v);
+ for(const value of variants){assert.throws(()=>s.importJSON(value));assert.equal(s.all('select * from projects').length,count);assert.equal(s.tasks('inbox').length,1);}
+});
+test('children may precede parents in JSON; old exports without lanes use default lanes',async t=>{
+ const {store:s}=await fixture(t);const root=add(s,'root'),child=add(s,'child',{parentId:root.id});const value=s.exportProject('inbox');delete value.lanes;value.tasks.reverse();const result=s.importJSON(value);const tasks=s.tasks(result.projectIds[0]);assert.equal(tasks.find(t=>t.title==='child').parent_id,tasks.find(t=>t.title==='root').id);assert.throws(()=>prepareImport({format:'maruta-todo-backup',version:2,projects:[value]}));
+});
+test('preview handles BOM, rejects oversized or invalid files, and confirmation is bound to the selected content',async t=>{
+ const {store:s,dir}=await fixture(t);add(s,'A');const file=path.join(dir,'tasks.json'),service=new JsonImportService(s,dir);fs.writeFileSync(file,'\uFEFF'+JSON.stringify(s.exportProject('inbox')));const preview=service.preview(file);assert.equal(preview.tasks,1);assert.equal(preview.fileName,'tasks.json');assert.throws(()=>service.confirm('wrong token'));fs.writeFileSync(file,'changed after preview');const result=service.confirm(preview.token);assert.equal(s.tasks(result.projectIds[0])[0].title,'A');assert.throws(()=>service.confirm(preview.token));assert.equal(fs.readdirSync(path.join(dir,'backups')).length,2);assert.throws(()=>service.preview(file),/JSON/);fs.writeFileSync(file,'');fs.truncateSync(file,MAX_BYTES+1);assert.throws(()=>service.preview(file),/20MB/);assert.equal(service.pending,null);
+});
+test('failed safety backup prevents import and duplicate task IDs never overwrite existing data',async t=>{
+ const {store:s,dir}=await fixture(t);add(s,'A');const file=path.join(dir,'tasks.json');fs.writeFileSync(file,JSON.stringify(s.exportProject('inbox')));const service=new JsonImportService(s,dir,{snapshot:()=>{throw Error('disk full');}}),preview=service.preview(file);assert.throws(()=>service.confirm(preview.token),/disk full/);assert.equal(s.all('select * from projects').length,1);assert.equal(s.tasks('inbox').length,1);
+});
+test('snapshots publish paired JSON/SQLite files including conversation history in SQLite only',async t=>{
+ const {store:s,dir}=await fixture(t);add(s,'A');const c=s.conversation('inbox','demo');s.transaction(()=>s.message(c.id,'user','history fixture'));const folder=path.join(dir,'snapshots'),clock=()=>1793880000000;
+ const first=writeSnapshot(s,folder,{clock}),second=writeSnapshot(s,folder,{clock});assert.notEqual(first.json,second.json);const json=JSON.parse(fs.readFileSync(first.json));assert.equal(prepareImport(json).summary.tasks,1);assert.ok(!fs.readFileSync(first.json,'utf8').includes('history fixture'));const db=new s.SQL.Database(fs.readFileSync(first.sqlite));assert.equal(db.exec('select body from messages')[0].values[0][0],'history fixture');db.close();assert.equal(fs.statSync(first.json).mode&0o777,0o600);assert.equal(fs.statSync(first.sqlite).mode&0o777,0o600);assert.ok(fs.readdirSync(folder).every(f=>!f.endsWith('.tmp')));
+});
+test('automatic backup persists settings, interval, manual execution and catches up once after downtime',async t=>{
+ const {store:s,dir}=await fixture(t);let time=1793880000000;const clock=()=>time,service=new BackupService(s,dir,{clock});assert.equal(service.status().enabled,false);const folder=path.join(dir,'auto');service.configure({enabled:true,intervalHours:1,directory:folder});assert.equal(fs.readdirSync(folder).length,2);time+=3599999;service.tick();assert.equal(fs.readdirSync(folder).length,2);time++;service.tick();assert.equal(fs.readdirSync(folder).length,4);time+=10*3600000;const reopened=new BackupService(s,dir,{clock});reopened.start();reopened.stop();reopened.tick();assert.equal(fs.readdirSync(folder).length,6);reopened.configure({enabled:false,intervalHours:24,directory:folder});time+=100*3600000;reopened.tick();assert.equal(fs.readdirSync(folder).length,6);reopened.runNow();assert.equal(fs.readdirSync(folder).length,8);assert.equal(new BackupService(s,dir,{clock}).status().enabled,false);assert.equal(fs.statSync(path.join(dir,'backup-settings.json')).mode&0o777,0o600);
+});
+test('failed automatic backup keeps last success, records failure, retries and reports each failure state once',async t=>{
+ const {store:s,dir}=await fixture(t);let time=1793880000000,fail=false,events=0;const service=new BackupService(s,dir,{clock:()=>time,snapshot:(...args)=>{if(fail)throw Error('full disk');return writeSnapshot(...args);},onError:()=>events++});service.configure({enabled:true,intervalHours:1,directory:path.join(dir,'auto')});const success=service.status().lastSuccessAt;time+=3600000;fail=true;service.tick();service.tick();assert.equal(service.status().lastSuccessAt,success);assert.ok(service.status().lastError);assert.equal(events,1);fail=false;service.tick();assert.equal(service.status().lastError,'');assert.notEqual(service.status().lastSuccessAt,success);
+});
+test('invalid settings, missing backup media and corrupt configuration do not delete successful backups',async t=>{
+ const {store:s,dir}=await fixture(t);const service=new BackupService(s,dir);for(const input of [{enabled:'yes',intervalHours:24,directory:dir},{enabled:true,intervalHours:0,directory:dir},{enabled:true,intervalHours:24,directory:'relative'}])assert.throws(()=>service.configure(input));const file=path.join(dir,'not-a-directory');fs.writeFileSync(file,'keep');assert.throws(()=>service.configure({enabled:true,intervalHours:24,directory:file}));assert.equal(fs.readFileSync(file,'utf8'),'keep');assert.equal(service.status().enabled,false);fs.writeFileSync(path.join(dir,'backup-settings.json'),'{broken');assert.ok(new BackupService(s,dir).status().lastError);
+});
+test('backup leaves live database foreign keys enabled and failed publication cleans only new partial files',async t=>{
+ const {store:s,dir}=await fixture(t);const a=add(s,'A');const folder=path.join(dir,'snapshots');writeSnapshot(s,folder);assert.equal(s.one('PRAGMA foreign_keys').foreign_keys,1);const files=fs.readdirSync(folder);const original=s.exportBackup;s.exportBackup=()=>{throw Error('synthetic failure');};assert.throws(()=>writeSnapshot(s,folder));s.exportBackup=original;assert.deepEqual(fs.readdirSync(folder),files);const change=s.all('select id from changes order by rowid desc')[0].id;s.undo(change);assert.equal(s.task(a.id),null);assert.equal(s.all('select * from task_positions').length,0);
+});

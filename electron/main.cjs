@@ -1,5 +1,7 @@
 'use strict';
-const {app,BrowserWindow,ipcMain,dialog,session,shell}=require('electron');
+const {app,BrowserWindow,ipcMain,dialog,session,shell,powerMonitor}=require('electron');
+const {BackupService}=require('./backups.cjs');
+const {JsonImportService}=require('./json-import-service.cjs');
 const path=require('node:path');
 const fs=require('node:fs');
 const {fileURLToPath}=require('node:url');
@@ -15,7 +17,7 @@ app.setName('Maruta TODO');
 const root=app.isPackaged?path.resolve(path.dirname(app.getPath('exe')),'../../..'):path.resolve(__dirname,'..');
 const dataDir=resolveDataDir({isPackaged:app.isPackaged,root,appData:app.getPath('appData'),override:process.env.MICHI_DATA_DIR});
 app.setPath('userData',path.join(dataDir,'electron'));
-let window,store,chat,slack,quitting=false;
+let window,store,chat,slack,backups,importer,quitting=false;
 const html=path.resolve(__dirname,'../dist/index.html');
 function trusted(event){try{return event.senderFrame===window?.webContents.mainFrame&&fileURLToPath(event.senderFrame.url)===html;}catch{return false;}}
 function handle(name,fn){ipcMain.handle(`michi:${name}`,async(event,...args)=>{if(!trusted(event))throw new Error('許可されていない画面からの操作です。');try{return {ok:true,value:await fn(...args)};}catch(error){return {ok:false,error:String(error.message).slice(0,1000)};}});}
@@ -63,9 +65,20 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     handle('resetConversation',(projectId,taskId=null)=>{if(chat.active)throw new Error('相談が終わってから会話を再接続してください。');return store.resetThread(projectId,store.settings().mode??'demo',taskId);});
     handle('saveSettings',data=>{if(chat.active)throw new Error('相談が終わってから設定を変更してください。');if(!data||!['demo','codex'].includes(data.mode))throw new Error('モードが不正です。');const model=text(data.model??'','モデル',120,true);chat.client?.stop();chat.client=null;return store.setSettings({mode:data.mode,model});});
     handle('chooseCodex',async()=>{if(chat.active)throw new Error('相談が終わってから設定してください。');const result=await dialog.showOpenDialog(window,{title:'Codex CLIの実行ファイルを選択',defaultPath:discoverCodex()||undefined,properties:['openFile','showHiddenFiles']});if(result.canceled)return null;const selected=result.filePaths[0];fs.accessSync(selected,fs.constants.X_OK);chat.client?.stop();chat.client=null;store.setSettings({codexPath:selected});return selected;});
-    handle('export',async projectId=>{const s=state(projectId);const result=await dialog.showSaveDialog(window,{title:'TODOを書き出す',defaultPath:'maruta-tasks.json',filters:[{name:'JSON',extensions:['json']}]});if(result.canceled)return false;fs.writeFileSync(result.filePath,JSON.stringify({exportedAt:new Date().toISOString(),project:s.projects.find(p=>p.id===projectId),lanes:s.lanes,tasks:s.tasks},null,2),{mode:0o600});return true;});
-    createWindow();app.on('activate',()=>{if(BrowserWindow.getAllWindows().length===0)createWindow();});
+    handle('export',async projectId=>{const value=store.exportProject(projectId);const result=await dialog.showSaveDialog(window,{title:'TODOを書き出す（アーカイブを含む）',defaultPath:'maruta-tasks.json',filters:[{name:'JSON',extensions:['json']}]});if(result.canceled)return false;fs.writeFileSync(result.filePath,JSON.stringify({exportedAt:new Date().toISOString(),...value},null,2),{mode:0o600});return true;});
+    backups=new BackupService(store,dataDir,{onError:message=>{if(window&&!window.isDestroyed())window.webContents.send('michi:event',{type:'backup-failed',text:message});}});
+    handle('backupStatus',()=>backups.status());
+    handle('backupChooseFolder',async()=>{const r=await dialog.showOpenDialog(window,{title:'バックアップの保存先を選択',defaultPath:backups.status().directory,properties:['openDirectory','createDirectory']});return r.canceled?null:r.filePaths[0];});
+    handle('backupConfigure',input=>backups.configure(input));
+    handle('backupNow',()=>backups.runNow());
+    importer=new JsonImportService(store,dataDir);
+    handle('importPreview',async()=>{
+      if(chat.active)throw new Error('AI相談が終わってからインポートしてください。');importer.clear();
+      const r=await dialog.showOpenDialog(window,{title:'Maruta TODOのJSONを選択',filters:[{name:'JSON',extensions:['json']}],properties:['openFile']});return r.canceled?null:importer.preview(r.filePaths[0]);
+    });
+    handle('importConfirm',token=>{if(chat.active)throw new Error('AI相談が終わってからインポートしてください。');return importer.confirm(token);});
+    createWindow();backups.start();powerMonitor.on('resume',()=>backups.tick());app.on('activate',()=>{if(BrowserWindow.getAllWindows().length===0)createWindow();});
   }).catch(error=>{dialog.showErrorBox('Maruta TODOを起動できませんでした',error.message);app.quit();});
   app.on('window-all-closed',()=>app.quit());
-  app.on('before-quit',()=>{if(!quitting){quitting=true;chat?.stop();slack?.stop();}});
+  app.on('before-quit',()=>{if(!quitting){quitting=true;backups?.stop();chat?.stop();slack?.stop();}});
 }

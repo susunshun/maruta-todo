@@ -41,7 +41,7 @@ class CodexClient {
     });
     proc.on('error',()=>{if(this.proc===proc)this.stop(new Error('Codexを起動できません。実行ファイルとアクセス権を確認してください。'));});
     proc.on('exit',()=>{if(this.proc===proc)this.stop(new Error('Codexとの接続が終了しました。もう一度送信するか、接続確認を行ってください。'));});
-    try {await this.request('initialize',{clientInfo:{name:'michi_todo',title:'Maruta TODO',version:'0.7.5'},...(this.mcpMode?{capabilities:{experimentalApi:true,explicitGatewayOauth:true}}:{})});this.send({method:'initialized',params:{}});}catch(error){this.stop(error);throw error;}
+    try {await this.request('initialize',{clientInfo:{name:'michi_todo',title:'Maruta TODO',version:'0.8.0'},...(this.mcpMode?{capabilities:{experimentalApi:true,explicitGatewayOauth:true}}:{})});this.send({method:'initialized',params:{}});}catch(error){this.stop(error);throw error;}
   }
   send(message) {if(!this.proc?.stdin.writable)throw new Error('Codexに接続されていません。');this.proc.stdin.write(JSON.stringify(message)+'\n');}
   request(method,params,timeout=30000) {const id=this.nextId++;return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(id);reject(new Error(`Codexの応答がありません（${method}）。接続を確認してください。`));},timeout);this.pending.set(id,{resolve,reject,timer});try{this.send({id,method,params});}catch(error){clearTimeout(timer);this.pending.delete(id);reject(error);}});}
