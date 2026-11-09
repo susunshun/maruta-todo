@@ -6,6 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {responseSchemaFor} = require('./validation.cjs');
 const exec = promisify(execFile);
+const {errorFields,commandFailureKind}=require('./slack-diagnostics.cjs');
 const {resolveCodexEnvironment,authStatus,codexErrorMessage}=require('./codex-env.cjs');
 const instructions = `あなたはTODOアプリMaruta TODOの相談相手です。日本語で簡潔に相談に答え、必要ならタスクの追加・細分化・更新を提案してください。
 ユーザーが話を整理したいだけならoperationsは空にしてください。不明な期限や条件は勝手に決めず質問してください。
@@ -21,30 +22,50 @@ function discoverCodex() {
   return candidates.find(file=>{try{fs.accessSync(file,fs.constants.X_OK);return true;}catch{return false;}})??'';
 }
 class CodexClient {
-  constructor({executable,cwd,argsPrefix=[],mcpMode=false,env,environmentResolver=resolveCodexEnvironment}={}) {this.env=env;this.environmentResolver=environmentResolver;this.mcpMode=mcpMode;this.executable=executable;this.cwd=cwd;this.argsPrefix=argsPrefix;this.nextId=1;this.pending=new Map();this.active=null;this.proc=null;this.starting=null;this.loadedThreads=new Set();}
+  constructor({executable,cwd,argsPrefix=[],mcpMode=false,slackFetch=false,env,trace=()=>{},environmentResolver=resolveCodexEnvironment}={}) {this.trace=trace;this.env=env;this.environmentResolver=environmentResolver;this.slackFetch=slackFetch;this.mcpMode=mcpMode||slackFetch;this.executable=executable;this.cwd=cwd;this.argsPrefix=argsPrefix;this.nextId=1;this.pending=new Map();this.active=null;this.proc=null;this.starting=null;this.loadedThreads=new Set();}
   async start() {
     if(this.starting)return this.starting;if(this.proc)return;
     this.starting=this.boot();try{await this.starting;}finally{this.starting=null;}
   }
   async boot() {
     if(!path.isAbsolute(this.executable??'')||!fs.existsSync(this.executable))throw new Error('設定からCodex CLIの実行ファイルを選択してください。');
-    const args=[...this.argsPrefix,'app-server','--listen','stdio://','-c','features.shell_tool=false','-c','web_search="disabled"',...(!this.mcpMode?['-c','mcp_servers={}']:[])];
+    const args=[...this.argsPrefix,'app-server','--listen','stdio://','-c',this.slackFetch?'features.shell_tool=true':'features.shell_tool=false','-c','web_search="disabled"',...(!this.mcpMode?['-c','mcp_servers={}']:[])];
     const resolved=this.env?{env:this.env,source:'explicit'}:await this.environmentResolver();
     this.runtimeEnv={...resolved.env,PATH:[resolved.env.PATH,path.join(os.homedir(),'.local/bin'),'/opt/homebrew/bin','/usr/local/bin','/usr/bin','/bin'].filter(Boolean).join(path.delimiter)};this.environmentSource=resolved.source;
+    this.trace('codex.spawn', { source: resolved.source, shellEnabled: this.slackFetch, mcpEnabled: this.mcpMode });
     const proc=spawn(this.executable,args,{cwd:this.cwd,stdio:['pipe','pipe','pipe'],shell:false,env:this.runtimeEnv});
     this.proc=proc;let buffer='';
     proc.stdout.setEncoding('utf8');proc.stderr.setEncoding('utf8');
     proc.stdin.on('error',()=>{if(this.proc===proc)this.stop(new Error('Codexへの送信が中断されました。もう一度接続してください。'));});
     proc.stderr.on('data',()=>{}); // 認証情報を含む可能性がある診断文字列をUIへ流さない。
-    proc.stdout.on('data',chunk=>{buffer+=chunk;if(buffer.length>4*1024*1024){this.stop(new Error('Codexの応答サイズが上限を超えました。'));return;}
+    proc.stdout.on('data',chunk=>{buffer+=chunk;if(buffer.length>4*1024*1024){this.stop(Object.assign(new Error('Codexの応答サイズが上限を超えました。'),{code:'CODEX_RESPONSE_TOO_LARGE'}));return;}
       let n;while((n=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,n);buffer=buffer.slice(n+1);if(!line.trim())continue;try{this.receive(JSON.parse(line));}catch{this.stop(new Error('Codexの応答を読み取れませんでした。'));return;}}
     });
     proc.on('error',()=>{if(this.proc===proc)this.stop(new Error('Codexを起動できません。実行ファイルとアクセス権を確認してください。'));});
-    proc.on('exit',()=>{if(this.proc===proc)this.stop(new Error('Codexとの接続が終了しました。もう一度送信するか、接続確認を行ってください。'));});
-    try {await this.request('initialize',{clientInfo:{name:'michi_todo',title:'Maruta TODO',version:'0.8.0'},...(this.mcpMode?{capabilities:{experimentalApi:true,explicitGatewayOauth:true}}:{})});this.send({method:'initialized',params:{}});}catch(error){this.stop(error);throw error;}
+    proc.on('exit',()=>{if(this.proc===proc)this.stop(Object.assign(new Error('Codexとの接続が終了しました。もう一度送信するか、接続確認を行ってください。'),{code:'CODEX_EXIT'}));});
+    try {await this.request('initialize',{clientInfo:{name:'michi_todo',title:'Maruta TODO',version:'0.8.21'},...(this.mcpMode?{capabilities:{experimentalApi:true,explicitGatewayOauth:true}}:{})});this.send({method:'initialized',params:{}});}catch(error){this.stop(error);throw error;}
   }
   send(message) {if(!this.proc?.stdin.writable)throw new Error('Codexに接続されていません。');this.proc.stdin.write(JSON.stringify(message)+'\n');}
-  request(method,params,timeout=30000) {const id=this.nextId++;return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(id);reject(new Error(`Codexの応答がありません（${method}）。接続を確認してください。`));},timeout);this.pending.set(id,{resolve,reject,timer});try{this.send({id,method,params});}catch(error){clearTimeout(timer);this.pending.delete(id);reject(error);}});}
+  async request(method,params,timeout=30000) {
+    const id=this.nextId++, start=Date.now();
+    this.trace(`rpc.${method}.start`, { timeoutMs: timeout });
+    try {
+      const value=await new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>{
+          this.pending.delete(id);
+          reject(Object.assign(new Error(`Codexの応答がありません（${method}）。接続を確認してください。`),{code:'CODEX_TIMEOUT'}));
+        },timeout);
+        this.pending.set(id,{resolve,reject,timer});
+        try{this.send({id,method,params});}
+        catch(error){clearTimeout(timer);this.pending.delete(id);reject(error);}
+      });
+      this.trace(`rpc.${method}.success`, { elapsedMs: Date.now()-start });
+      return value;
+    } catch(error) {
+      this.trace(`rpc.${method}.failure`, { elapsedMs: Date.now()-start, ...errorFields(error) });
+      throw error;
+    }
+  }
   receive(message) {
     if(message.id!=null&&message.method){
       // このアプリはローカルツールの実行を認可しない。
@@ -53,10 +74,11 @@ class CodexClient {
       else if(this.mcpMode&&message.method==='tool/requestUserInput')result={answers:{}};
       else if(message.method==='item/permissions/requestApproval')result={permissions:{},scope:'turn'};
       else if(message.method==='item/commandExecution/requestApproval'||message.method==='item/fileChange/requestApproval')result={decision:'decline'};
+      this.trace('codex.approval.request', { declined: true });
       if(result)this.send({id:message.id,result});else this.send({id:message.id,error:{code:-32601,message:'Maruta TODO does not expose this tool or approval flow.'}});
       return;
     }
-    if(message.id!=null){const pending=this.pending.get(message.id);if(!pending)return;clearTimeout(pending.timer);this.pending.delete(message.id);if(message.error)pending.reject(new Error(`Codex: ${codexErrorMessage(message.error.message??'リクエストに失敗しました。').slice(0,700)}`));else pending.resolve(message.result);return;}
+    if(message.id!=null){const pending=this.pending.get(message.id);if(!pending)return;clearTimeout(pending.timer);this.pending.delete(message.id);if(message.error)pending.reject(Object.assign(new Error(`Codex: ${codexErrorMessage(message.error.message??'リクエストに失敗しました。').slice(0,700)}`),{code:message.error.code}));else pending.resolve(message.result);return;}
     const active=this.active,params=message.params??{};
     if(!active||params.threadId!==active.threadId)return;
     if(params.turnId&&active.turnId&&params.turnId!==active.turnId)return;
@@ -66,15 +88,27 @@ class CodexClient {
       if(match){try{active.onEvent({type:'partial',text:JSON.parse(match[1])});}catch{}}
       else active.onEvent({type:'progress',text:'回答を受信しています…'});
     }
+    if(message.method==='item/completed'&&params.item?.type==='commandExecution'){
+      const {status,exitCode,durationMs,aggregatedOutput}=params.item;
+      this.trace('codex.tool.command.complete', {
+        status, exitCode, elapsedMs: durationMs,
+        reason: status==='failed'||(Number.isInteger(exitCode)&&exitCode!==0)
+          ? commandFailureKind(aggregatedOutput) : undefined
+      });
+    }
+    if(message.method==='item/completed'&&params.item?.type==='mcpToolCall'){
+      this.trace('codex.tool.mcp.complete', { status: params.item.status, elapsedMs: params.item.durationMs });
+    }
     if(message.method==='item/completed'&&params.item?.type==='agentMessage'){
       if(!params.item.phase||params.item.phase==='final_answer')active.final=params.item.text;
     }
     if(message.method==='turn/completed'){
       const turn=params.turn??{};
       if(active.turnId&&turn.id!==active.turnId)return;
-      if(active.cancelled||turn.status==='interrupted')active.reject(new Error('相談を中断しました。タスクは変更していません。'));
-      else if(turn.status!=='completed')active.reject(new Error(`Codexの実行に失敗しました。${codexErrorMessage(turn.error?.message??'接続とモデルの利用状況を確認してください。')}`));
-      else {try{const output=JSON.parse(active.final??active.raw);active.resolve(output);}catch{active.reject(new Error('回答を変更案として読み取れませんでした。再度相談してください。'));}}
+      this.trace('codex.turn.complete', { status: turn.status, hasError: Boolean(turn.error) });
+      if(active.cancelled||turn.status==='interrupted')active.reject(Object.assign(new Error('相談を中断しました。タスクは変更していません。'),{code:'CODEX_INTERRUPTED'}));
+      else if(turn.status!=='completed')active.reject(Object.assign(new Error(`Codexの実行に失敗しました。${codexErrorMessage(turn.error?.message??'接続とモデルの利用状況を確認してください。')}`),{code:'CODEX_TURN_FAILED'}));
+      else {try{const output=JSON.parse(active.final??active.raw);active.resolve(output);}catch{this.trace('codex.output.invalid-json');active.reject(Object.assign(new Error('回答を変更案として読み取れませんでした。再度相談してください。'),{code:'CODEX_INVALID_JSON'}));}}
       this.active=null;
     }
   }
@@ -85,6 +119,26 @@ class CodexClient {
     const config={...model?{model}:{},cwd:this.cwd,approvalPolicy:'never',sandbox:'read-only',developerInstructions:instructions,config:{'features.shell_tool':false,web_search:'disabled',mcp_servers:{}}};
     if(threadId){if(!this.loadedThreads.has(threadId)){await this.request('thread/resume',{...config,threadId,excludeTurns:true});this.loadedThreads.add(threadId);}}
     else {const result=await this.request('thread/start',config);threadId=result.thread.id;this.loadedThreads.add(threadId);await onThread(threadId);}
+    return this.runTurn({threadId,prompt,onEvent,signal,outputSchema:responseSchemaFor(statusIds)});
+  }
+  async fetchSlack({prompt,developerInstructions,outputSchema,model}) {
+    if(!this.slackFetch)throw new Error('Slack取得専用の接続が必要です。');
+    return this.runSlackTurn({prompt,developerInstructions,outputSchema,model});
+  }
+  async formatSlack({prompt,developerInstructions,outputSchema,model}) {
+    if(this.mcpMode)throw new Error('Slack整形には通常のCodex接続が必要です。');
+    return this.runSlackTurn({prompt,developerInstructions,outputSchema,model});
+  }
+  async runSlackTurn({prompt,developerInstructions,outputSchema,model}) {
+    await this.start();
+    const {thread}=await this.request('thread/start',{
+      cwd:this.cwd,ephemeral:true,approvalPolicy:'never',sandbox:'read-only',
+      developerInstructions,...(model?{model}:{}),
+      config:{'features.shell_tool':this.slackFetch,web_search:'disabled',...(!this.mcpMode?{mcp_servers:{}}:{})}
+    });
+    return this.runTurn({threadId:thread.id,prompt,outputSchema,onEvent:()=>{}});
+  }
+  async runTurn({threadId,prompt,onEvent,signal,outputSchema}) {
     if(signal?.aborted)throw new Error('相談を中断しました。');
     if(this.active)throw new Error('他の相談を実行中です。');
     let resolve,reject;const done=new Promise((a,b)=>{resolve=a;reject=b;});
@@ -92,10 +146,10 @@ class CodexClient {
     const active={threadId,turnId:null,onEvent,resolve,reject,raw:'',final:null,cancelled:false};this.active=active;
     const abort=()=>{active.cancelled=true;if(active.turnId)this.request('turn/interrupt',{threadId,turnId:active.turnId}).catch(()=>this.stop(new Error('相談を中断しました。')));else this.stop(new Error('相談を中断しました。'));};
     signal?.addEventListener('abort',abort,{once:true});
-    const timeout=setTimeout(()=>this.stop(new Error('相談がタイムアウトしました。接続を確認して再試行してください。')),180000);
+    const timeout=setTimeout(()=>this.stop(Object.assign(new Error('相談がタイムアウトしました。接続を確認して再試行してください。'),{code:'CODEX_TURN_TIMEOUT'})),180000);
     // 完了待ちのrejectに即座にハンドラを付け、起動中の切断でも未処理拒否にしない。
     const result=done.finally(()=>{clearTimeout(timeout);signal?.removeEventListener('abort',abort);});result.catch(()=>{});
-    try{const response=await this.request('turn/start',{threadId,input:[{type:'text',text:prompt}],outputSchema:responseSchemaFor(statusIds)});active.turnId=response.turn.id;if(active.cancelled)abort();}
+    try{const response=await this.request('turn/start',{threadId,input:[{type:'text',text:prompt}],outputSchema});active.turnId=response.turn.id;if(active.cancelled)abort();}
     catch(error){if(this.active===active){this.active=null;reject(error);}}
     return result;
   }

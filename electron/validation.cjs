@@ -14,6 +14,7 @@ function fields(input, {partial = false, statusIds = DEFAULT_STATUS_IDS} = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('タスクの形式が不正です。');
   const result = {};
   if (!partial || input.title != null) result.title = text(input.title, 'タイトル', 300);
+  if (Object.hasOwn(input, 'epic')) result.epic = text(input.epic, 'Epic', 80, true);
   if (input.notes != null) result.notes = text(input.notes, 'メモ', 10000, true);
   if (Object.hasOwn(input, 'dueDate')) result.due_date = date(input.dueDate);
   if (Object.hasOwn(input, 'estimateMinutes')) {

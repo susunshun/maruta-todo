@@ -8,7 +8,25 @@ function tokenValue(value){if(typeof value!=='string'||value.length>1000||! /^(?
 function sourceKey(team,channel,ts){if(!ID.test(team)||!ID.test(channel)||(!/^\d{9,16}\.\d{1,10}$/.test(ts)||!Number.isFinite(new Date(Number(ts)*1000).getTime())))throw new Error('Slackメッセージの識別情報が不正です。');return `${team}:${channel}:${ts}`;}
 function safePermalink(value){try{const u=new URL(value);if(u.protocol==='https:'&&u.hostname.endsWith('.slack.com')&&!u.username&&!u.password&&!u.port&&/^\/archives\/[A-Z0-9]+\/p\d+$/.test(u.pathname)){u.search='';u.hash='';return u.href;}}catch{}return null;}
 function readable(value){return String(value??'').replace(/<@([A-Z0-9]+)>/g,'@$1').replace(/<#[A-Z0-9]+\|([^>]+)>/g,'#$1').replace(/<!(here|channel|everyone)>/g,'@$1').replace(/<(https?:\/\/[^>|]+)(?:\|([^>]+))?>/g,(_m,url,label)=>label?`${label} (${url})`:url).replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');}
-function normalizeMessage(match,identity){try{const channel=match.channel?.id,ts=match.ts,key=sourceKey(identity.teamId,channel,ts),permalink=safePermalink(match.permalink);if(!permalink||typeof match.text!=='string'||!match.text.trim())return null;const body=readable(match.text).slice(0,40000);return {key,teamId:identity.teamId,channelId:channel,ts,permalink,body,title:(body.split('\n').find(s=>s.trim())??'Slackからのタスク').trim().slice(0,300),channelName:String(match.channel?.name??channel).slice(0,100),author:String(match.user??match.username??'不明').slice(0,100)};}catch{return null;}}
+function safeItemId(value){
+ return typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:+/=|-]{0,199}$/.test(value)?value:null;
+}
+function normalizeMessage(match,identity,{allowBodyOnly=false}={}){
+ try{
+  const channel=match.channel?.id,ts=match.ts;
+  const permalink=safePermalink(match.permalink),itemId=safeItemId(match.item_id);
+  if((!permalink&&!itemId&&!allowBodyOnly)||typeof match.text!=='string'||!match.text.trim())return null;
+  const messageKey=permalink?sourceKey(identity.teamId,channel,ts):null;
+  const key=itemId?'item:'+itemId:messageKey??'@local:'+randomUUID();
+  const body=readable(match.text).slice(0,40000);
+  return {
+   key,teamId:identity.teamId,channelId:channel,ts,permalink,...(itemId?{itemId}:{}),
+   body,title:(body.split('\n').find(s=>s.trim())??'Slackからのタスク').trim().slice(0,300),
+   channelName:String(match.channel?.name??channel??'不明').slice(0,100),
+   author:String(match.user??match.username??'不明').slice(0,100)
+  };
+ }catch{return null;}
+}
 const ERROR_MESSAGES={invalid_auth:'Slackの認証に失敗しました。トークンを設定し直してください。',token_revoked:'Slackのトークンが無効になっています。再接続してください。',token_expired:'Slackのトークンの有効期限が切れています。新しいトークンで再接続してください。',account_inactive:'Slackのアカウントまたはアプリが無効になっています。',missing_scope:'User Token Scopesにsearch:readを追加し、Slackアプリを再インストールして新しいUser OAuth Tokenを設定してください。',not_allowed_token_type:'ユーザー本人のUser OAuth Tokenを使用してください。Bot Tokenは使えません。',access_denied:'Slackまたはワークスペースの設定によりアクセスが拒否されました。',team_access_not_granted:'このワークスペースへのアクセスが許可されていません。'};
 class SlackClient{
  constructor(token,{fetchImpl=globalThis.fetch,clock=Date.now}={}){this.token=tokenValue(token);this.fetch=fetchImpl;this.clock=clock;this.retryAt=0;}
@@ -41,4 +59,4 @@ class SlackService{
  import({projectId,status,keys}={}){return this.exclusive(async()=>{if(!this.identity)throw new Error('Slackの一覧を再取得してください。');if(!Array.isArray(keys)||!keys.length||keys.length>100||keys.some(k=>typeof k!=='string'))throw new Error('追加するメッセージを1〜100件選んでください。');const items=[...new Set(keys)].map(key=>{const item=this.cache.get(key);if(!item||item.teamId!==this.identity.teamId)throw new Error('一覧を再取得してメッセージを選び直してください。');return item;});const result=this.store.importSlack({projectId,status,items});return {...result,items:this.store.slackCandidates(items)};});}
  messageLink(key){const item=this.cache.get(key);if(!item)throw new Error('Slackの一覧を再取得してください。');return safePermalink(item.permalink);}
 }
-module.exports={SlackClient,SlackVault,SlackService,sourceKey,safePermalink,normalizeMessage};
+module.exports={SlackClient,SlackVault,SlackService,sourceKey,safePermalink,safeItemId,normalizeMessage};

@@ -1,6 +1,6 @@
 {
   "name": "maruta-todo",
-  "version": "0.8.0",
+  "version": "0.8.21",
   "description": "MacでCodexに相談しながらタスクを整理するTODOプロトタイプ",
   "private": true,
   "main": "electron/main.cjs",

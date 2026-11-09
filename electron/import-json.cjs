@@ -27,7 +27,7 @@ function prepareImport(value){
   const tasks=entry.tasks.map(raw=>{
    object(raw,'タスク');const id=key(raw.id,'タスクID');if(seen.has(id))throw new Error('タスクIDが重複しています。');
    const parentId=raw.parent_id==null?null:key(raw.parent_id,'親タスクID');
-   const data=fields({title:raw.title,notes:raw.notes??'',dueDate:raw.due_date??null,estimateMinutes:raw.estimate_minutes??null,priority:raw.priority??'normal',...(!parentId?{status:raw.status??fallback}:{})},{statusIds:statuses});
+   const data=fields({title:raw.title,epic:raw.epic??'',notes:raw.notes??'',dueDate:raw.due_date??null,estimateMinutes:raw.estimate_minutes??null,priority:raw.priority??'normal',...(!parentId?{status:raw.status??fallback}:{})},{statusIds:statuses});
    if(raw.deleted!=null&&raw.deleted!==0&&raw.deleted!==1)throw new Error('アーカイブ状態が不正です。');
    const task={id,parentId,data,deleted:raw.deleted??0,createdAt:timestamp(raw.created_at),updatedAt:timestamp(raw.updated_at)};seen.set(id,task);return task;
   });

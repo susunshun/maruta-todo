@@ -16,3 +16,31 @@ test('親を追加した後の子タスクをUndoで巻き込まない',async t=
 test('編集済みの変更をUndoで上書きしない',async t=>{const {store}=await fixture(t);const task=store.addTask({projectId:'inbox',title:'初期'});const first=store.state('inbox','demo').history[0].id;store.updateTask({id:task.id,version:1,title:'その後'});assert.throws(()=>store.undo(first),/後から編集/);assert.equal(store.task(task.id).title,'その後');});
 test('範囲外ID・不正な日付・タイトル・件数は受け付けない',async t=>{const {store}=await fixture(t);assert.throws(()=>validateProposal({message:'a',operations:[create('x','foreign')]},[]));assert.throws(()=>store.addTask({projectId:'inbox',title:''}));assert.throws(()=>store.addTask({projectId:'inbox',title:'x',dueDate:'2026-02-30'}));assert.throws(()=>validateProposal({message:'a',operations:Array.from({length:21},()=>create('x'))},[]));});
 test('失敗・中断の実行は提案を生成しない',async t=>{const {store}=await fixture(t);const c=store.conversation('inbox','demo');store.createRun('r',c.id,'相談');store.finishRun('r',c,{message:'中断'},[],'interrupted');assert.equal(store.state('inbox','demo').proposals.length,0);assert.equal(store.tasks('inbox').length,0);});
+
+test('Epic survives backup round-trip and old change history still supports undo',async t=>{
+  const {store,file}=await fixture(t);
+  const oldTask=store.addTask({projectId:'inbox',title:'旧バージョンのタスク'});
+  const legacyChange=store.state('inbox','demo').history[0].id;
+  const {epic:unused,...legacyTask}=oldTask;
+  store.run('UPDATE changes SET after_json=? WHERE id=?',[JSON.stringify([legacyTask]),legacyChange]);
+  store.run('ALTER TABLE tasks DROP COLUMN epic');
+  fs.writeFileSync(file,store.db.export());
+
+  const migrated=await Store.open(file,{seed:false});
+  try{
+    assert.equal(migrated.task(oldTask.id).epic,'');
+    migrated.undo(legacyChange);
+    assert.equal(migrated.task(oldTask.id),null);
+
+    const task=migrated.addTask({projectId:'inbox',title:'公開準備'});
+    const edited=migrated.updateTask({id:task.id,version:task.version,epic:' リリース '});
+    assert.equal(edited.epic,'リリース');
+    const backup=migrated.exportBackup();
+    const imported=migrated.importJSON(backup);
+    assert.equal(migrated.tasks(imported.projectIds[0])[0].epic,'リリース');
+    const cleared=migrated.updateTask({id:task.id,version:edited.version,epic:''});
+    assert.equal(cleared.epic,'');
+  }finally{
+    migrated.close();
+  }
+});

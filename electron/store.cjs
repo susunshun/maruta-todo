@@ -5,7 +5,7 @@ const {randomUUID} = require('node:crypto');
 const initSqlJs = require('sql.js');
 const {text, fields, validateProposal} = require('./validation.cjs');
 const {DEFAULT_LANES,normalizeLanes}=require('./lanes.cjs');
-const {sourceKey,safePermalink}=require('./slack.cjs');
+const {sourceKey,safePermalink,safeItemId}=require('./slack.cjs');
 const {prepareImport}=require('./import-json.cjs');
 const now = () => new Date().toISOString();
 class Store {
@@ -23,8 +23,11 @@ class Store {
       CREATE TABLE IF NOT EXISTS proposals(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,project_id TEXT NOT NULL,message TEXT NOT NULL,operations TEXT NOT NULL,snapshot TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS changes(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,label TEXT NOT NULL,before_json TEXT NOT NULL,after_json TEXT NOT NULL,proposal_id TEXT,undone INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,status TEXT NOT NULL,created_at TEXT NOT NULL);`);
+    store.db.run('CREATE TABLE IF NOT EXISTS codex_task_receipts(request_id TEXT PRIMARY KEY)');
+    if(!store.all('PRAGMA table_info(tasks)').some(row=>row.name==='epic'))store.db.run("ALTER TABLE tasks ADD COLUMN epic TEXT NOT NULL DEFAULT ''");
     if(bytes&&!store.one("SELECT name FROM sqlite_master WHERE type='table' AND name='slack_imports'")&&!fs.existsSync(file+'.before-slack-0.6.0.sqlite'))fs.writeFileSync(file+'.before-slack-0.6.0.sqlite',bytes,{mode:0o600});
     store.db.run('CREATE TABLE IF NOT EXISTS slack_imports(team_id TEXT NOT NULL,channel_id TEXT NOT NULL,message_ts TEXT NOT NULL,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,permalink TEXT NOT NULL,imported_at TEXT NOT NULL,PRIMARY KEY(team_id,channel_id,message_ts))');
+    store.db.run('CREATE TABLE IF NOT EXISTS slack_item_imports(item_id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE)');
     if(!store.all('PRAGMA table_info(conversations)').some(row=>row.name==='scope_task_id')){
       if(bytes&&!fs.existsSync(file+'.before-task-chat-0.3.0.sqlite'))fs.writeFileSync(file+'.before-task-chat-0.3.0.sqlite',bytes,{mode:0o600});
       store.db.run("BEGIN; CREATE TABLE conversations_v3(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,mode TEXT NOT NULL,thread_id TEXT,scope_task_id TEXT NOT NULL DEFAULT '',UNIQUE(project_id,mode,scope_task_id)); INSERT INTO conversations_v3(id,project_id,mode,thread_id) SELECT id,project_id,mode,thread_id FROM conversations; DROP TABLE conversations; ALTER TABLE conversations_v3 RENAME TO conversations; COMMIT;");
@@ -59,8 +62,8 @@ class Store {
   transaction(fn) {this.db.run('BEGIN IMMEDIATE');try{const value=fn();this.db.run('COMMIT');this.flush();return value;}catch(error){try{this.db.run('ROLLBACK');}catch{}if(this.saved){this.db.close();this.db=new this.SQL.Database(this.saved);this.db.run('PRAGMA foreign_keys=ON');}throw error;}}
   insertTask(projectId, data, parentId=null) {
     const id=randomUUID(), time=now();
-    this.run('INSERT INTO tasks(id,project_id,parent_id,title,notes,due_date,estimate_minutes,priority,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-      [id,projectId,parentId,data.title,data.notes??'',data.due_date??null,data.estimate_minutes??null,data.priority??'normal',(parentId?this.defaultStatus(projectId):data.status??this.defaultStatus(projectId)),time,time]);
+    this.run('INSERT INTO tasks(id,project_id,parent_id,title,notes,due_date,estimate_minutes,priority,status,created_at,updated_at,epic) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+      [id,projectId,parentId,data.title,data.notes??'',data.due_date??null,data.estimate_minutes??null,data.priority??'normal',(parentId?this.defaultStatus(projectId):data.status??this.defaultStatus(projectId)),time,time,data.epic??'']);
     this.run('INSERT INTO task_positions(task_id,position) VALUES(?,(SELECT COALESCE(MAX(position),0)+1 FROM task_positions))',[id]);
     return this.task(id);
   }
@@ -68,27 +71,67 @@ class Store {
   tasks(projectId) {return this.all('SELECT t.* FROM tasks t LEFT JOIN task_positions p ON p.task_id=t.id WHERE t.project_id=? AND t.deleted=0 ORDER BY COALESCE(p.position,t.rowid),t.created_at,t.rowid',[projectId]);}
   project(id) {if(!this.one('SELECT id FROM projects WHERE id=?',[id]))throw new Error('プロジェクトが見つかりません。');}
   change(projectId,label,before,after,proposalId=null) {const id=randomUUID();this.run('INSERT INTO changes VALUES(?,?,?,?,?,?,0,?)',[id,projectId,label,JSON.stringify(before),JSON.stringify(after),proposalId,now()]);return id;}
-  addTask(input) {
+  addTask(input, requestId=null) {
     this.project(input.projectId);if(input.parentId&&input.status!=null)throw new Error('サブタスクにステータスは設定できません。'); const data=fields(input,{statusIds:this.statusIds(input.projectId)});
     if(input.parentId){const parent=this.task(input.parentId);if(!parent||parent.deleted||parent.project_id!==input.projectId)throw new Error('親タスクが見つかりません。');}
-    return this.transaction(()=>{const task=this.insertTask(input.projectId,data,input.parentId??null);this.change(input.projectId,'タスクを追加',[],[task]);return task;});
+    return this.transaction(()=>{
+      const task=this.insertTask(input.projectId,data,input.parentId??null);
+      if(requestId)this.run('INSERT INTO codex_task_receipts VALUES(?)',[requestId]);
+      this.change(input.projectId,requestId?'Codex CLIからタスクを追加':'タスクを追加',[],[task]);
+      return task;
+    });
+  }
+  slackItemReference(item) {
+    return item.itemId??(/^@local:[a-f0-9-]{36}$/.test(item.key??'')?item.key:null);
+  }
+  slackImportRecord(item) {
+    return this.one(`SELECT t.id AS task_id,t.project_id,t.deleted,p.name AS project_name
+      FROM tasks t JOIN projects p ON p.id=t.project_id
+      WHERE t.id=COALESCE(
+        (SELECT task_id FROM slack_item_imports WHERE item_id=?),
+        (SELECT task_id FROM slack_imports WHERE (team_id=? AND channel_id=? AND message_ts=?) OR permalink=? LIMIT 1)
+      )`,[this.slackItemReference(item),item.teamId??null,item.channelId??null,item.ts??null,item.permalink??null]);
   }
   slackCandidates(items) {
-    return items.map(item=>{const imported=this.one('SELECT i.task_id,t.project_id,t.deleted,p.name AS project_name FROM slack_imports i JOIN tasks t ON t.id=i.task_id JOIN projects p ON p.id=t.project_id WHERE (i.team_id=? AND i.channel_id=? AND i.message_ts=?) OR i.permalink=?',[item.teamId,item.channelId,item.ts,item.permalink]);return {...item,imported:imported?{taskId:imported.task_id,projectId:imported.project_id,projectName:imported.project_name,archived:Boolean(imported.deleted)}:null};});
+    return items.map(item=>{
+      const imported=this.slackImportRecord(item);
+      return {...item,imported:imported?{taskId:imported.task_id,projectId:imported.project_id,projectName:imported.project_name,archived:Boolean(imported.deleted)}:null};
+    });
   }
-  importSlack({projectId,status,items}) {
+  importSlack({projectId,status,items,draft}) {
     this.project(projectId);if(!this.statusIds(projectId).includes(status))throw new Error('追加先のレーンを選び直してください。');
     if(!Array.isArray(items)||!items.length||items.length>100)throw new Error('追加するメッセージを1〜100件選んでください。');
+    if(draft&&items.length!==1)throw new Error('編集できるSlackタスクは1件ずつです。');
     const seen=new Set(),validated=[];
-    for(const item of items){const key=sourceKey(item.teamId,item.channelId,item.ts);if(seen.has(key))continue;seen.add(key);const permalink=safePermalink(item.permalink);if(!permalink)throw new Error('Slackのリンクが不正です。');
-      const title=text(item.title,'タスク名',300),body=text(item.body,'メッセージ',40000,true);
-      const suffix='\n\nSlack: '+permalink+'\nチャンネル: '+String(item.channelName??item.channelId).slice(0,100)+' / 投稿者: '+String(item.author??'不明').slice(0,100)+'\n投稿日時: '+new Date(Number(item.ts)*1000).toISOString();
+    for(const item of items){
+      const permalink=safePermalink(item.permalink),itemId=safeItemId(item.itemId);
+      if(item.permalink!=null&&!permalink)throw new Error('Slackのリンクが不正です。');
+      const messageKey=permalink?sourceKey(item.teamId,item.channelId,item.ts):null;
+      const key=itemId?'item:'+itemId:messageKey??this.slackItemReference({...item,itemId})??'@local:'+randomUUID();
+      if(seen.has(key))continue;
+      seen.add(key);
+      const title=text(draft?.title??item.title,'タスク名',300);
+      const body=draft?text(draft.notes,'メモ',9500,true):text(item.body,'メッセージ',40000);
+      const reference=permalink?'Slack: '+permalink:itemId?'Slack item_id: '+itemId:'';
+      const details=permalink?'\nチャンネル: '+String(item.channelName??item.channelId).slice(0,100)+' / 投稿者: '+String(item.author??'不明').slice(0,100)+'\n投稿日時: '+new Date(Number(item.ts)*1000).toISOString():'';
+      const suffix=reference?'\n\n'+reference+details:'';
       const notes=body.length+suffix.length>10000?body.slice(0,10000-suffix.length-30)+'\n（長いため本文を一部省略）'+suffix:body+suffix;
-      validated.push({...item,title,notes,permalink});
+      validated.push({...item,key,title,notes,permalink,itemId});
     }
-    return this.transaction(()=>{const tasks=[],skipped=[];for(const item of validated){const old=this.one('SELECT task_id FROM slack_imports WHERE (team_id=? AND channel_id=? AND message_ts=?) OR permalink=?',[item.teamId,item.channelId,item.ts,item.permalink]);if(old){skipped.push(old.task_id);continue;}
-      const task=this.insertTask(projectId,{title:item.title,notes:item.notes,status});this.run('INSERT INTO slack_imports VALUES(?,?,?,?,?,?)',[item.teamId,item.channelId,item.ts,task.id,item.permalink,now()]);tasks.push(task);
-    }const changeId=tasks.length?this.change(projectId,'Slackから'+tasks.length+'件を追加',[],tasks):null;return {added:tasks.length,skipped:skipped.length,taskIds:tasks.map(t=>t.id),changeId};});
+    return this.transaction(()=>{
+      const tasks=[],skipped=[];
+      for(const item of validated){
+        const old=this.slackImportRecord(item);
+        const task=old?null:this.insertTask(projectId,{title:item.title,notes:item.notes,status});
+        const taskId=old?.task_id??task.id;
+        const reference=this.slackItemReference(item);
+        if(reference)this.run('INSERT OR IGNORE INTO slack_item_imports VALUES(?,?)',[reference,taskId]);
+        if(item.permalink)this.run('INSERT OR IGNORE INTO slack_imports VALUES(?,?,?,?,?,?)',[item.teamId,item.channelId,item.ts,taskId,item.permalink,now()]);
+        if(task)tasks.push(task);else skipped.push(taskId);
+      }
+      const changeId=tasks.length?this.change(projectId,'Slackから'+tasks.length+'件を追加',[],tasks):null;
+      return {added:tasks.length,skipped:skipped.length,taskIds:tasks.map(t=>t.id),changeId};
+    });
   }
   updateTask(input) {
     const old=this.task(input.id);if(!old||old.deleted)throw new Error('タスクが見つかりません。');
@@ -221,7 +264,7 @@ class Store {
     const c=this.one('SELECT * FROM changes WHERE id=?',[id]);if(!c||c.undone)throw new Error('この操作はすでに元に戻されています。');
     const before=JSON.parse(c.before_json),after=JSON.parse(c.after_json),oldIds=new Set(before.map(t=>t.id));
     return this.transaction(()=>{
-      for(const expected of after){const current=this.task(expected.id);if(!current||current.version!==expected.version||JSON.stringify(current)!==JSON.stringify(expected))throw new Error('後から編集されています。その変更を先に元に戻してください。');}
+      for(const expected of after){const current=this.task(expected.id);if(!current||current.version!==expected.version||JSON.stringify(current)!==JSON.stringify({...expected,epic:expected.epic??''}))throw new Error('後から編集されています。その変更を先に元に戻してください。');}
       const inserted=after.filter(t=>!oldIds.has(t.id));const insertedIds=new Set(inserted.map(t=>t.id));
       for(const t of inserted){const children=this.all('SELECT id FROM tasks WHERE parent_id=?',[t.id]);if(children.some(child=>!insertedIds.has(child.id)))throw new Error('追加後に子タスクが作られています。先に子タスクを整理してください。');}
       for(const t of inserted.reverse())this.run('DELETE FROM tasks WHERE id=?',[t.id]);

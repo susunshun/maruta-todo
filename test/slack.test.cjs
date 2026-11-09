@@ -24,3 +24,19 @@ test('service paginates, imports host cached messages only, and serializes doubl
 test('failed account replacement does not overwrite the working account or persisted credentials',async t=>{const {store}=await fixture(t),b=backend(),v=vault(),service=new SlackService(store,v,{fetchImpl:b.fetchImpl});await service.connect(token);b.fail=()=>response({ok:false,error:'missing_scope'});await assert.rejects(service.connect('xoxp-other-fake'),/search:read/);assert.equal(v.data.token,token);assert.equal((await service.status()).identity.teamId,identity.teamId);const restarted=new SlackService(store,v,{fetchImpl:b.fetchImpl});assert.equal((await restarted.status()).configured,true);});
 test('encrypted credential file is separate from SQLite and refuses plaintext fallback',async t=>{const {store,dir}=await fixture(t),file=path.join(dir,'slack-credentials.enc');const fakeStorage={isAsyncEncryptionAvailable:async()=>true,encryptStringAsync:async s=>Buffer.from(s).map(b=>b^0xaa),decryptStringAsync:async b=>({result:Buffer.from(b).map(v=>v^0xaa).toString()})};const v=new SlackVault(file,fakeStorage);await v.write({token,identity});assert.ok(!fs.readFileSync(file).includes(token));assert.equal((await v.read()).token,token);assert.equal(fs.statSync(file).mode&0o777,0o600);assert.ok(!fs.readFileSync(store.file).includes(token));assert.ok(!JSON.stringify(store.state('inbox','demo')).includes(token));const locked=new SlackVault(path.join(dir,'locked.enc'),{...fakeStorage,isAsyncEncryptionAvailable:async()=>false});await assert.rejects(locked.write({token,identity}),/Keychain/);assert.equal(fs.existsSync(locked.file),false);v.remove();assert.equal(await v.read(),null);});
 test('adding Slack schema preserves all old task, conversation and settings rows and backs up old DB',async t=>{const {store,dir}=await fixture(t);store.addTask({projectId:'inbox',title:'既存のタスク'});store.setSettings({mode:'codex'});const beforeTasks=store.all('SELECT * FROM tasks'),beforeSettings=store.settings();store.db.run('DROP TABLE slack_imports');const file=path.join(dir,'old.sqlite');fs.writeFileSync(file,store.db.export());const bytes=fs.readFileSync(file);const migrated=await Store.open(file,{seed:false});assert.deepEqual(migrated.all('SELECT * FROM tasks'),beforeTasks);assert.deepEqual(migrated.settings(),beforeSettings);assert.ok(fs.readFileSync(file+'.before-slack-0.6.0.sqlite').equals(bytes));migrated.close();});
+
+test('an edited Slack draft keeps its source and blocks reimport of the same post',async t=>{
+ const {store}=await fixture(t);
+ const item=normalizeMessage(message(),identity);
+ const input={projectId:'inbox',status:'doing',items:[item],draft:{title:'資料をレビューする',notes:'差分を確認する'}};
+ assert.throws(()=>store.importSlack({...input,draft:{title:'',notes:''}}),/タスク名/);
+ assert.equal(store.tasks('inbox').length,0);
+ const result=store.importSlack(input);
+ const task=store.task(result.taskIds[0]);
+ assert.equal(task.title,input.draft.title);
+ assert.equal(task.status,'doing');
+ assert.ok(task.notes.startsWith(input.draft.notes+'\n\n'));
+ assert.ok(task.notes.includes(item.permalink));
+ assert.equal(store.slackCandidates([item])[0].imported.taskId,task.id);
+ assert.equal(store.importSlack({...input,draft:undefined}).added,0);
+});
