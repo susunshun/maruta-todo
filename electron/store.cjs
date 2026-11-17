@@ -25,6 +25,7 @@ class Store {
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,status TEXT NOT NULL,created_at TEXT NOT NULL);`);
     store.db.run('CREATE TABLE IF NOT EXISTS codex_task_receipts(request_id TEXT PRIMARY KEY)');
     if(!store.all('PRAGMA table_info(tasks)').some(row=>row.name==='epic'))store.db.run("ALTER TABLE tasks ADD COLUMN epic TEXT NOT NULL DEFAULT ''");
+    if(!store.all('PRAGMA table_info(tasks)').some(row=>row.name==='subtask_done'))store.db.run('ALTER TABLE tasks ADD COLUMN subtask_done INTEGER NOT NULL DEFAULT 0 CHECK(subtask_done IN (0,1))');
     if(bytes&&!store.one("SELECT name FROM sqlite_master WHERE type='table' AND name='slack_imports'")&&!fs.existsSync(file+'.before-slack-0.6.0.sqlite'))fs.writeFileSync(file+'.before-slack-0.6.0.sqlite',bytes,{mode:0o600});
     store.db.run('CREATE TABLE IF NOT EXISTS slack_imports(team_id TEXT NOT NULL,channel_id TEXT NOT NULL,message_ts TEXT NOT NULL,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,permalink TEXT NOT NULL,imported_at TEXT NOT NULL,PRIMARY KEY(team_id,channel_id,message_ts))');
     store.db.run('CREATE TABLE IF NOT EXISTS slack_item_imports(item_id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE)');
@@ -62,8 +63,8 @@ class Store {
   transaction(fn) {this.db.run('BEGIN IMMEDIATE');try{const value=fn();this.db.run('COMMIT');this.flush();return value;}catch(error){try{this.db.run('ROLLBACK');}catch{}if(this.saved){this.db.close();this.db=new this.SQL.Database(this.saved);this.db.run('PRAGMA foreign_keys=ON');}throw error;}}
   insertTask(projectId, data, parentId=null) {
     const id=randomUUID(), time=now();
-    this.run('INSERT INTO tasks(id,project_id,parent_id,title,notes,due_date,estimate_minutes,priority,status,created_at,updated_at,epic) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-      [id,projectId,parentId,data.title,data.notes??'',data.due_date??null,data.estimate_minutes??null,data.priority??'normal',(parentId?this.defaultStatus(projectId):data.status??this.defaultStatus(projectId)),time,time,data.epic??'']);
+    this.run('INSERT INTO tasks(id,project_id,parent_id,title,notes,due_date,estimate_minutes,priority,status,created_at,updated_at,epic,subtask_done) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [id,projectId,parentId,data.title,data.notes??'',data.due_date??null,data.estimate_minutes??null,data.priority??'normal',(parentId?this.defaultStatus(projectId):data.status??this.defaultStatus(projectId)),time,time,data.epic??'',parentId?data.subtask_done??0:0]);
     this.run('INSERT INTO task_positions(task_id,position) VALUES(?,(SELECT COALESCE(MAX(position),0)+1 FROM task_positions))',[id]);
     return this.task(id);
   }
@@ -138,6 +139,10 @@ class Store {
     if(old.version!==input.version)throw new Error('別の操作で更新されています。最新の内容を確認してください。');
     if(old.parent_id&&input.status!=null)throw new Error('サブタスクにステータスは設定できません。');
     const data=fields(input,{partial:true,statusIds:this.statusIds(old.project_id)});
+    if(Object.hasOwn(input,'subtaskDone')){
+      if(!old.parent_id||typeof input.subtaskDone!=='boolean')throw new Error('サブタスクの完了状態を確認してください。');
+      data.subtask_done=Number(input.subtaskDone);
+    }
     return this.transaction(()=>{this.updateRow(old.id,data);const after=this.task(old.id);this.change(old.project_id,'タスクを編集',[old],[after]);return after;});
   }
   moveTask({id,version,status,beforeId=null}) {
@@ -264,7 +269,7 @@ class Store {
     const c=this.one('SELECT * FROM changes WHERE id=?',[id]);if(!c||c.undone)throw new Error('この操作はすでに元に戻されています。');
     const before=JSON.parse(c.before_json),after=JSON.parse(c.after_json),oldIds=new Set(before.map(t=>t.id));
     return this.transaction(()=>{
-      for(const expected of after){const current=this.task(expected.id);if(!current||current.version!==expected.version||JSON.stringify(current)!==JSON.stringify({...expected,epic:expected.epic??''}))throw new Error('後から編集されています。その変更を先に元に戻してください。');}
+      for(const expected of after){const current=this.task(expected.id);if(!current||current.version!==expected.version||JSON.stringify(current)!==JSON.stringify({...expected,epic:expected.epic??'',subtask_done:expected.subtask_done??0}))throw new Error('後から編集されています。その変更を先に元に戻してください。');}
       const inserted=after.filter(t=>!oldIds.has(t.id));const insertedIds=new Set(inserted.map(t=>t.id));
       for(const t of inserted){const children=this.all('SELECT id FROM tasks WHERE parent_id=?',[t.id]);if(children.some(child=>!insertedIds.has(child.id)))throw new Error('追加後に子タスクが作られています。先に子タスクを整理してください。');}
       for(const t of inserted.reverse())this.run('DELETE FROM tasks WHERE id=?',[t.id]);

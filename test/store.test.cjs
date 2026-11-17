@@ -44,3 +44,29 @@ test('Epic survives backup round-trip and old change history still supports undo
     migrated.close();
   }
 });
+
+test('subtask completion persists without changing the parent lane and survives JSON round trip', async t=>{
+  const {store,file}=await fixture(t);
+  const parent=store.addTask({projectId:'inbox',title:'親',status:'doing'});
+  const first=store.addTask({projectId:'inbox',parentId:parent.id,title:'完了する子'});
+  const second=store.addTask({projectId:'inbox',parentId:parent.id,title:'未完了の子'});
+  assert.throws(()=>store.updateTask({id:parent.id,version:parent.version,subtaskDone:true}),/完了状態/);
+  assert.equal(first.subtask_done,0);
+
+  const done=store.updateTask({id:first.id,version:first.version,subtaskDone:true});
+  assert.equal(done.subtask_done,1);
+  assert.equal(store.task(second.id).subtask_done,0);
+  assert.equal(store.task(parent.id).status,'doing');
+
+  const reopened=await Store.open(file,{seed:false});
+  try{
+    const child=reopened.state('inbox','demo').tasks.find(task=>task.id===first.id);
+    assert.equal(child.subtask_done,1);
+    assert.equal(child.status,undefined);
+    const imported=reopened.importJSON(reopened.exportBackup());
+    assert.equal(reopened.tasks(imported.projectIds[0]).find(task=>task.title===first.title).subtask_done,1);
+    assert.equal(reopened.updateTask({id:first.id,version:done.version,subtaskDone:false}).subtask_done,0);
+  }finally{
+    reopened.close();
+  }
+});

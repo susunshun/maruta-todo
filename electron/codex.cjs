@@ -43,7 +43,7 @@ class CodexClient {
     });
     proc.on('error',()=>{if(this.proc===proc)this.stop(new Error('Codexを起動できません。実行ファイルとアクセス権を確認してください。'));});
     proc.on('exit',()=>{if(this.proc===proc)this.stop(Object.assign(new Error('Codexとの接続が終了しました。もう一度送信するか、接続確認を行ってください。'),{code:'CODEX_EXIT'}));});
-    try {await this.request('initialize',{clientInfo:{name:'michi_todo',title:'Maruta TODO',version:'0.8.21'},...(this.mcpMode?{capabilities:{experimentalApi:true,explicitGatewayOauth:true}}:{})});this.send({method:'initialized',params:{}});}catch(error){this.stop(error);throw error;}
+    try {await this.request('initialize',{clientInfo:{name:'michi_todo',title:'Maruta TODO',version:'0.8.22'},...(this.mcpMode?{capabilities:{experimentalApi:true,explicitGatewayOauth:true}}:{})});this.send({method:'initialized',params:{}});}catch(error){this.stop(error);throw error;}
   }
   send(message) {if(!this.proc?.stdin.writable)throw new Error('Codexに接続されていません。');this.proc.stdin.write(JSON.stringify(message)+'\n');}
   async request(method,params,timeout=30000) {
