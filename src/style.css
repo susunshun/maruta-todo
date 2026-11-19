@@ -97,3 +97,5 @@
 
 .subtask-check { width: 17px; height: 17px; flex: none; margin: 0; accent-color: var(--green); }
 .subtask-item.is-done .subtask-title > span { text-decoration: line-through; }
+
+.detail-notes{margin-top:13px}.task-edit-form .detail-notes>label{margin:0}.detail-notes-input{display:block;width:100%;border:1px solid #dfe7d6;border-radius:6px;padding:9px 10px;background:white;margin-top:6px;font-size:11px;line-height:1.7;color:#697e5c;min-height:100px;max-height:300px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text}.detail-notes-input:focus{outline:2px solid #a8bf94;outline-offset:1px}.detail-notes-input:empty:before{content:attr(data-placeholder);color:#9da98f;pointer-events:none}.detail-notes-input a{color:#467438;text-decoration:underline;text-underline-offset:2px;cursor:pointer}

@@ -1,4 +1,5 @@
 'use strict';
+const {safeLink}=require('./note-links.cjs');
 const {drain}=require('./task-inbox.cjs');
 const {safePermalink}=require('./slack.cjs');
 const {SlackLaterFeed}=require('./slack-later.cjs');
@@ -45,6 +46,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     chat=new ChatService(store,cwd,event=>{if(window&&!window.isDestroyed())window.webContents.send('michi:event',event);});
     session.defaultSession.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
     const slackDiagnostics=new SlackDiagnostics(app.getVersion());
+    handle('openExternal',value=>{const url=safeLink(value);if(!url)throw new Error('リンクを開けません。');return shell.openExternal(url);});
     handle('slackDiagnosticLog',()=>slackDiagnostics.read());
     handle('slackStatus',()=>slack.status());
     handle('slackConnect',async input=>{
