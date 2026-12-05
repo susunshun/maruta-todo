@@ -27,3 +27,10 @@ maruta-before-import-*.json
 
 # Ignore a development symlink to an existing dependency installation.
 node_modules
+
+# App publisher's local desktop OAuth configuration (bundled explicitly at packaging).
+google-oauth-client.json
+client_secret_*.json
+
+# Raindrop publisher OAuth configuration.
+raindrop-oauth-client.json

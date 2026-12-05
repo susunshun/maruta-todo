@@ -23,6 +23,10 @@ class Store {
       CREATE TABLE IF NOT EXISTS proposals(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,project_id TEXT NOT NULL,message TEXT NOT NULL,operations TEXT NOT NULL,snapshot TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS changes(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,label TEXT NOT NULL,before_json TEXT NOT NULL,after_json TEXT NOT NULL,proposal_id TEXT,undone INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,status TEXT NOT NULL,created_at TEXT NOT NULL);`);
+    store.db.run('CREATE TABLE IF NOT EXISTS google_items(account_id TEXT NOT NULL,source_key TEXT NOT NULL,state TEXT NOT NULL DEFAULT \'new\',task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,PRIMARY KEY(account_id,source_key))');
+    store.db.run('CREATE TABLE IF NOT EXISTS raindrop_imports(account_id TEXT NOT NULL,bookmark_id INTEGER NOT NULL,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,PRIMARY KEY(account_id,bookmark_id))');
+    store.db.run('CREATE TABLE IF NOT EXISTS reading_imports(reading_id INTEGER PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE)');
+    if(!store.all('PRAGMA table_info(google_items)').some(c=>c.name==='snapshot'))store.db.run('ALTER TABLE google_items ADD COLUMN snapshot TEXT');
     store.db.run('CREATE TABLE IF NOT EXISTS codex_task_receipts(request_id TEXT PRIMARY KEY)');
     if(!store.all('PRAGMA table_info(tasks)').some(row=>row.name==='epic'))store.db.run("ALTER TABLE tasks ADD COLUMN epic TEXT NOT NULL DEFAULT ''");
     if(!store.all('PRAGMA table_info(tasks)').some(row=>row.name==='subtask_done'))store.db.run('ALTER TABLE tasks ADD COLUMN subtask_done INTEGER NOT NULL DEFAULT 0 CHECK(subtask_done IN (0,1))');
@@ -132,6 +136,72 @@ class Store {
       }
       const changeId=tasks.length?this.change(projectId,'Slackから'+tasks.length+'件を追加',[],tasks):null;
       return {added:tasks.length,skipped:skipped.length,taskIds:tasks.map(t=>t.id),changeId};
+    });
+  }
+  googleItemState(account,key) {
+    const row=this.one('SELECT g.state,t.id AS taskId,t.project_id AS projectId,t.deleted FROM google_items g LEFT JOIN tasks t ON t.id=g.task_id WHERE account_id=? AND source_key=?',[account??'',key]);
+    return {localState:row?.state??'new',imported:row?.taskId?{taskId:row.taskId,projectId:row.projectId,archived:Boolean(row.deleted)}:null};
+  }
+  markGoogleItem(account,key,state,item=null) {
+    if(!account||!['new','later','done'].includes(state)||typeof key!=='string'||key.length>500)throw new Error('確認状況を選び直してください。');
+    const snapshot=item?JSON.stringify(Object.fromEntries(['key','service','resource','title','sender','spaceName','spaceLabel','time','summary','url'].filter(k=>item[k]!==undefined).map(k=>[k,item[k]]))):null;
+    this.transaction(()=>this.run('INSERT INTO google_items(account_id,source_key,state,snapshot) VALUES(?,?,?,?) ON CONFLICT(account_id,source_key) DO UPDATE SET state=excluded.state,snapshot=COALESCE(excluded.snapshot,google_items.snapshot)',[account,key,state,snapshot]));
+  }
+  googleSavedItems(account) {
+    return this.all("SELECT snapshot FROM google_items WHERE account_id=? AND state IN ('later','done') AND snapshot IS NOT NULL",[account??'']).flatMap(row=>{try{return [JSON.parse(row.snapshot)];}catch{return [];}});
+  }
+  importGoogle({account,key,projectId,title,dueDate,item}) {
+    item={...item,key};
+    this.project(projectId);title=text(title??item.title,'タスク名',300);
+    if(!account||typeof key!=='string'||!['gmail','calendar','chat'].includes(item.service))throw new Error('Googleの項目を選び直してください。');
+    const reference='\n\n'+({gmail:'Gmail',calendar:'Google Calendar',chat:'Google Chat'}[item.service])+': '+(item.url??'')+'\n'+String(item.sender??'');
+    const notes=String(item.body??item.summary??'').slice(0,10000-reference.length)+reference;
+    return this.transaction(()=>{
+      const old=this.googleItemState(account,key).imported;
+      if(old)return {...old,added:false};
+      const status=this.lanes(projectId).find(l=>!l.is_done)?.id;
+      const task=this.insertTask(projectId,fields({title,notes,status,...(dueDate===undefined?{}:{dueDate})},{statusIds:this.statusIds(projectId)}));
+      this.run('INSERT INTO google_items(account_id,source_key,state,task_id) VALUES(?,?,?,?) ON CONFLICT(account_id,source_key) DO UPDATE SET task_id=excluded.task_id,state=excluded.state',[account,key,'done',task.id]);
+      this.run('UPDATE google_items SET snapshot=? WHERE account_id=? AND source_key=?',[JSON.stringify(Object.fromEntries(['key','service','resource','title','sender','spaceName','spaceLabel','time','summary','url'].filter(k=>item[k]!==undefined).map(k=>[k,item[k]]))),account,key]);
+      this.change(projectId,'Googleの連絡からタスクを追加',[],[task]);
+      return {taskId:task.id,projectId,added:true,archived:false};
+    });
+  }
+  raindropImportRecord(account,id){
+    const row=this.one('SELECT t.id AS taskId,t.project_id AS projectId,t.deleted FROM raindrop_imports r JOIN tasks t ON t.id=r.task_id WHERE r.account_id=? AND r.bookmark_id=?',[account,id]);
+    return row?{taskId:row.taskId,projectId:row.projectId,archived:Boolean(row.deleted)}:null;
+  }
+  importRaindrop({account,item,projectId,title,notes}){
+    this.project(projectId);
+    if(!account||!Number.isSafeInteger(item?.id)||item.id<=0)throw new Error('Raindropの項目を選び直してください。');
+    const {safeLink}=require('./note-links.cjs'),url=safeLink(item.url);
+    if(!url||url.length>4000||new URL(url).username||new URL(url).password)throw new Error('このブックマークには有効なリンクがありません。');
+    title=text(title??item.title,'タスク名',300);
+    const reference='\n\nRaindrop: '+url+'\nコレクション: '+String(item.collectionName??'').slice(0,200)+'\nタグ: '+(item.tags??[]).slice(0,30).map(t=>String(t).slice(0,100)).join(', ');
+    const body=text(notes??[item.excerpt,item.note].filter(Boolean).join('\n\n'),'メモ',9000,true);
+    return this.transaction(()=>{
+      const old=this.raindropImportRecord(account,item.id);if(old)return {...old,added:false};
+      const task=this.insertTask(projectId,{title,notes:body.slice(0,10000-reference.length)+reference});
+      this.run('INSERT INTO raindrop_imports VALUES(?,?,?)',[account,item.id,task.id]);
+      this.change(projectId,'Raindropからタスクを追加',[],[task]);
+      return {taskId:task.id,projectId,archived:false,added:true};
+    });
+  }
+  readingImportRecord(id){
+    const row=this.one('SELECT t.id AS taskId,t.project_id AS projectId,t.deleted FROM reading_imports r JOIN tasks t ON t.id=r.task_id WHERE r.reading_id=?',[id]);
+    return row?{taskId:row.taskId,projectId:row.projectId,archived:Boolean(row.deleted)}:null;
+  }
+  importReading({item,projectId,title,notes}){
+    this.project(projectId);if(!Number.isSafeInteger(item?.id)||item.id<1)throw new Error('Reading Listの項目を選び直してください。');
+    title=text(title??item.title,'タスク名',300);
+    const body=text(notes??String(item.body??'').slice(0,9000),'メモ',9000,true);
+    const reference='\n\nReading List #'+item.id+': '+String(item.title).slice(0,300)+(item.url?'\n'+item.url:'');
+    return this.transaction(()=>{
+      const old=this.readingImportRecord(item.id);if(old)return {...old,added:false};
+      const task=this.insertTask(projectId,{title,notes:body.slice(0,10000-reference.length)+reference});
+      this.run('INSERT INTO reading_imports VALUES(?,?)',[item.id,task.id]);
+      this.change(projectId,'Reading Listからタスクを追加',[],[task]);
+      return {taskId:task.id,projectId,archived:false,added:true};
     });
   }
   updateTask(input) {

@@ -1,11 +1,18 @@
 'use strict';
+const {loadGoogleClient}=require('./google-client.cjs');
+const {GoogleAuth}=require('./google-auth.cjs');
+const {GoogleWorkspace}=require('./google-workspace.cjs');
+const {RaindropAuth,loadRaindropClient}=require('./raindrop-auth.cjs');
+const {RaindropWorkspace}=require('./raindrop-workspace.cjs');
+const {ArticleSummaries}=require('./article-summaries.cjs');
+const {ReadingList}=require('./reading-list.cjs');
 const {safeLink}=require('./note-links.cjs');
 const {drain}=require('./task-inbox.cjs');
 const {safePermalink}=require('./slack.cjs');
 const {SlackLaterFeed}=require('./slack-later.cjs');
 const {SlackDiagnostics}=require('./slack-diagnostics.cjs');
 const {fetchSlackWithInstructions,fetchSlackWithCommand}=require('./slack-instructions.cjs');
-const {app,BrowserWindow,ipcMain,dialog,session,shell,powerMonitor}=require('electron');
+const {app,BrowserWindow,ipcMain,dialog,session,shell,powerMonitor,safeStorage}=require('electron');
 const {BackupService}=require('./backups.cjs');
 const {JsonImportService}=require('./json-import-service.cjs');
 const path=require('node:path');
@@ -14,6 +21,7 @@ const {fileURLToPath}=require('node:url');
 const {Store}=require('./store.cjs');
 const {ChatService}=require('./chat.cjs');
 const {suggestSlackTask}=require('./slack-task-draft.cjs');
+const {HomeSuggestions}=require('./home-suggestions.cjs');
 const {CodexClient,discoverCodex}=require('./codex.cjs');
 const {text}=require('./validation.cjs');
 const {CodexMcpBridge}=require('./codex-mcp.cjs');
@@ -24,13 +32,13 @@ app.setName('Maruta TODO');
 const root=app.isPackaged?path.resolve(path.dirname(app.getPath('exe')),'../../..'):path.resolve(__dirname,'..');
 const dataDir=resolveDataDir({isPackaged:app.isPackaged,root,appData:app.getPath('appData'),override:process.env.MICHI_DATA_DIR});
 app.setPath('userData',path.join(dataDir,'electron'));
-let window,store,chat,slack,slackLater,backups,importer,inboxTimer,quitting=false;
+let window,store,chat,slack,slackLater,backups,importer,inboxTimer,googleAuth,googleWorkspace,quitting=false;
 const html=path.resolve(__dirname,'../dist/index.html');
 function trusted(event){try{return event.senderFrame===window?.webContents.mainFrame&&fileURLToPath(event.senderFrame.url)===html;}catch{return false;}}
 function handle(name,fn){ipcMain.handle(`michi:${name}`,async(event,...args)=>{if(!trusted(event))throw new Error('許可されていない画面からの操作です。');try{return {ok:true,value:await fn(...args)};}catch(error){return {ok:false,error:String(error.message).slice(0,1000)};}});}
 function state(projectId,scopeTaskId=null){const mode=store.settings().mode??'demo';return {...store.state(projectId,mode,scopeTaskId),running:chat.active?{id:chat.active.id,projectId:chat.active.projectId,scopeTaskId:chat.active.scopeTaskId}:null,codexPath:store.settings().codexPath||discoverCodex(),dataPath:store.file};}
 function createWindow(){
-  window=new BrowserWindow({width:1440,height:940,minWidth:1080,minHeight:720,title:'Maruta TODO',backgroundColor:'#f7f8f4',titleBarStyle:'hiddenInset',trafficLightPosition:{x:20,y:20},webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
+  window=new BrowserWindow({width:1440,height:940,minWidth:1080,minHeight:720,title:'Maruta TODO',backgroundColor:'#eaf0fb',titleBarStyle:'hiddenInset',trafficLightPosition:{x:20,y:20},webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
   window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.webContents.on('will-navigate',event=>event.preventDefault());
   window.webContents.on('did-start-loading',()=>slackLater?.pause(false));
@@ -47,6 +55,57 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     session.defaultSession.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
     const slackDiagnostics=new SlackDiagnostics(app.getVersion());
     handle('openExternal',value=>{const url=safeLink(value);if(!url)throw new Error('リンクを開けません。');return shell.openExternal(url);});
+    let sharedGoogleClient=null,googleClientError='';
+    try{sharedGoogleClient=loadGoogleClient();}catch(error){googleClientError=error.message;}
+    googleAuth=new GoogleAuth(dataDir,{safeStorage,client:sharedGoogleClient,openExternal:url=>shell.openExternal(url)});
+    if(googleClientError)googleAuth.loadError=googleClientError;
+    googleWorkspace=new GoogleWorkspace(googleAuth,store);
+    handle('googleState',()=>googleWorkspace.state());
+    handle('googleConnect',async services=>{await googleAuth.connect(services);googleWorkspace.reset();return googleWorkspace.refresh();});
+    handle('googleCancelConnect',()=>{googleAuth.cancel();return true;});
+    handle('googleDisconnect',async()=>{googleWorkspace.reset();await googleAuth.disconnect();return googleWorkspace.state();});
+    handle('googleRefresh',()=>googleWorkspace.refresh());
+    handle('googleSpaces',more=>googleWorkspace.listSpaces(Boolean(more)));
+    handle('googleSetSpaces',names=>googleWorkspace.setSpaces(names));
+    handle('googleDetail',key=>googleWorkspace.detail(key));
+    handle('googleMark',(key,value)=>googleWorkspace.mark(key,value));
+    handle('googleImportTask',input=>googleWorkspace.importTask(input));
+    let raindropClient=null,raindropClientError='';
+    try{raindropClient=loadRaindropClient();}catch(e){raindropClientError=e.message;}
+    const raindropAuth=new RaindropAuth(dataDir,{safeStorage,client:raindropClient,openExternal:url=>shell.openExternal(url)});
+    if(raindropClientError)raindropAuth.loadError=raindropClientError;
+    const raindropWorkspace=new RaindropWorkspace(raindropAuth,store);
+    const articleSummaries=new ArticleSummaries({workspace:raindropWorkspace,store,directory:dataDir,safeStorage,clientFactory:()=>new CodexClient({cwd,executable:store.settings().codexPath||discoverCodex()}),onChange:state=>{if(window&&!window.isDestroyed())window.webContents.send('michi:raindrop-summary',state);}});
+    handle('raindropState',()=>raindropWorkspace.state());
+    handle('raindropConnect',async()=>{articleSummaries.cancel();const old=raindropAuth.status().account?.id;await raindropAuth.connect();if(old&&old!==raindropAuth.status().account?.id)articleSummaries.forget(old);raindropWorkspace.reset();return raindropWorkspace.initialize();});
+    handle('raindropCancelConnect',()=>{raindropAuth.cancel();return true;});
+    handle('raindropDisconnect',()=>{articleSummaries.forget(raindropAuth.status().account?.id);raindropWorkspace.reset();raindropAuth.disconnect();return raindropWorkspace.state();});
+    handle('raindropRefresh',()=>raindropWorkspace.initialize());
+    handle('raindropList',input=>raindropWorkspace.list(input));
+    handle('raindropMore',()=>raindropWorkspace.list(undefined,true));
+    handle('raindropDetail',id=>raindropWorkspace.detail(id));
+    handle('raindropImportTask',input=>raindropWorkspace.importTask(input));
+    handle('raindropSetAI',enabled=>raindropWorkspace.setAI(enabled));
+    handle('raindropSummaryState',()=>articleSummaries.state());
+    handle('raindropSummarize',(ids,force)=>articleSummaries.generate(ids,force));
+    handle('raindropSummarizeTop',()=>articleSummaries.generateTop());
+    handle('raindropSummaryCancel',()=>articleSummaries.cancel());
+    app.once('before-quit',()=>articleSummaries.cancel());
+    app.once('before-quit',()=>raindropAuth.cancel());
+    const readingList=new ReadingList(dataDir,{safeStorage,store});
+    const readingSummaries=new ArticleSummaries({workspace:readingList,store,directory:dataDir,safeStorage,filename:'reading-summaries.enc',clientFactory:()=>new CodexClient({cwd,executable:store.settings().codexPath||discoverCodex()}),onChange:state=>{if(window&&!window.isDestroyed())window.webContents.send('michi:reading-summary',state);}});
+    handle('readingState',()=>readingList.state());
+    handle('readingList',input=>readingList.list(input));
+    handle('readingDetail',id=>readingList.detail(id));
+    handle('readingSave',input=>readingList.saveAndSummarize(input,readingSummaries));
+    handle('readingMark',input=>readingList.mark(input));
+    handle('readingSetAuto',enabled=>{const state=readingList.setAutoSummary(enabled);if(!enabled)readingSummaries.cancel();return state;});
+    handle('readingImportTask',input=>readingList.importTask(input));
+    handle('readingSummaryState',()=>readingSummaries.state());
+    handle('readingSummarize',(ids,force)=>readingSummaries.generate(ids,force));
+    handle('readingSummarizeTop',()=>readingSummaries.generateTop());
+    handle('readingSummaryCancel',()=>readingSummaries.cancel());
+    app.once('before-quit',()=>readingSummaries.cancel());
     handle('slackDiagnosticLog',()=>slackDiagnostics.read());
     handle('slackStatus',()=>slack.status());
     handle('slackConnect',async input=>{
@@ -71,6 +130,12 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
       if(window&&!window.isDestroyed())window.webContents.send('michi:slack-later',laterView(snapshot));
     });
     handle('slackLaterState',()=>laterView(slackLater.state()));
+    const homeSuggestions=new HomeSuggestions({store,later:slackLater,raindrop:()=>raindropWorkspace.aiContext(),clientFactory:()=>new CodexClient({cwd,executable:store.settings().codexPath||discoverCodex()})});
+    handle('homeSuggestionsState',()=>homeSuggestions.state());
+    handle('homeSuggestionsGenerate',()=>homeSuggestions.generate());
+    handle('homeSuggestionsDismiss',id=>homeSuggestions.dismiss(id));
+    handle('homeSuggestionReview',id=>homeSuggestions.review(id));
+    app.once('before-quit',()=>homeSuggestions.stop());
     handle('slackLaterReload',async()=>{await slackLater.refresh();return laterView(slackLater.state());});
     handle('slackLaterSetEnabled',enabled=>laterView(slackLater.setEnabled(enabled)));
     handle('slackLaterImport',({key,projectId,status,draft})=>{
@@ -123,7 +188,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     handle('undo',id=>{const result=store.undo(id);slackLater.publish();return result;});
     handle('checkCodex',()=>chat.check());
     handle('resetConversation',(projectId,taskId=null)=>{if(chat.active)throw new Error('相談が終わってから会話を再接続してください。');return store.resetThread(projectId,store.settings().mode??'demo',taskId);});
-    handle('saveSettings',data=>{if(chat.active)throw new Error('相談が終わってから設定を変更してください。');if(!data||!['demo','codex'].includes(data.mode))throw new Error('モードが不正です。');const model=text(data.model??'','モデル',120,true);chat.client?.stop();chat.client=null;return store.setSettings({mode:data.mode,model});});
+    handle('saveSettings',data=>{if(chat.active)throw new Error('相談が終わってから設定を変更してください。');if(!data||!['demo','codex'].includes(data.mode))throw new Error('モードが不正です。');const model=text(data.model??'','モデル',120,true);chat.client?.stop();chat.client=null;if(data.mode!=='codex'){articleSummaries.cancel();readingSummaries.cancel();}return store.setSettings({mode:data.mode,model});});
     handle('chooseCodex',async()=>{if(chat.active)throw new Error('相談が終わってから設定してください。');const result=await dialog.showOpenDialog(window,{title:'Codex CLIの実行ファイルを選択',defaultPath:discoverCodex()||undefined,properties:['openFile','showHiddenFiles']});if(result.canceled)return null;const selected=result.filePaths[0];fs.accessSync(selected,fs.constants.X_OK);chat.client?.stop();chat.client=null;store.setSettings({codexPath:selected});return selected;});
     handle('export',async projectId=>{const value=store.exportProject(projectId);const result=await dialog.showSaveDialog(window,{title:'TODOを書き出す（アーカイブを含む）',defaultPath:'maruta-tasks.json',filters:[{name:'JSON',extensions:['json']}]});if(result.canceled)return false;fs.writeFileSync(result.filePath,JSON.stringify({exportedAt:new Date().toISOString(),...value},null,2),{mode:0o600});return true;});
     backups=new BackupService(store,dataDir,{onError:message=>{if(window&&!window.isDestroyed())window.webContents.send('michi:event',{type:'backup-failed',text:message});}});
@@ -148,5 +213,5 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     backups.start();slackLater.start();powerMonitor.on('resume',()=>backups.tick());app.on('activate',()=>{if(BrowserWindow.getAllWindows().length===0)createWindow();});
   }).catch(error=>{dialog.showErrorBox('Maruta TODOを起動できませんでした',error.message);app.quit();});
   app.on('window-all-closed',()=>app.quit());
-  app.on('before-quit',()=>{if(!quitting){quitting=true;clearInterval(inboxTimer);backups?.stop();slackLater?.stop();chat?.stop();slack?.stop();}});
+  app.on('before-quit',()=>{if(!quitting){quitting=true;clearInterval(inboxTimer);backups?.stop();slackLater?.stop();googleAuth?.cancel();chat?.stop();slack?.stop();}});
 }

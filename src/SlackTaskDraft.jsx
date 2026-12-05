@@ -4,9 +4,9 @@ import {useEscapeClose} from './use-escape.jsx';
 const api=window.michi;
 const defaultQuestion='この投稿から、実行しやすいタスク名と進め方を提案してください。';
 
-export default function SlackTaskDraft({item,projectId,projectName,lanes,mode,consultFirst,sample,Icon,onClose,onAdded}){
+export default function SlackTaskDraft({item,projectId,projectName,lanes,mode,consultFirst,sample,initialDraft,Icon,onClose,onAdded}){
  const originalNotes=item.body.slice(0,9500);
- const [title,setTitle]=useState(item.title),[notes,setNotes]=useState(originalNotes);
+ const [title,setTitle]=useState(initialDraft?.title??item.title),[notes,setNotes]=useState(initialDraft?.notes??originalNotes);
  const [status,setStatus]=useState((lanes.find(l=>!l.is_done)??lanes[0]).id);
  const [consult,setConsult]=useState(consultFirst),[question,setQuestion]=useState(defaultQuestion);
  const [history,setHistory]=useState([]),[suggestion,setSuggestion]=useState(null);

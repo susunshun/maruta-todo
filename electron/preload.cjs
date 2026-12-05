@@ -1,8 +1,15 @@
 'use strict';
 const {contextBridge,ipcRenderer}=require('electron');
-const names=['openExternal','slackLaterImport','slackOpenMessage','slackLaterSuggest','slackLaterState','slackLaterReload','slackLaterSetEnabled','slackLaterPause','slackLaterSettings','slackLaterMore','slackStatus','slackDiagnosticLog','slackConnect','slackDisconnect','slackList','slackMcpDiscover','slackFetchWithInstructions','slackFetchWithCommand','slackMcpInspect','slackMcpTemplate','slackMcpChooseFolder','state','taskState','saveLanes','addTask','updateTask','moveTask','archiveTask','addProject','send','cancel','applyProposal','dismissProposal','undo','checkCodex','resetConversation','saveSettings','chooseCodex','export','backupStatus','backupChooseFolder','backupConfigure','backupNow','importPreview','importConfirm'];
+const names=['googleState','googleConnect','googleCancelConnect','googleDisconnect','googleRefresh','googleSpaces','googleSetSpaces','googleDetail','googleMark','googleImportTask','openExternal','slackLaterImport','slackOpenMessage','slackLaterSuggest','slackLaterState','slackLaterReload','slackLaterSetEnabled','slackLaterPause','slackLaterSettings','slackLaterMore','slackStatus','slackDiagnosticLog','slackConnect','slackDisconnect','slackList','slackMcpDiscover','slackFetchWithInstructions','slackFetchWithCommand','slackMcpInspect','slackMcpTemplate','slackMcpChooseFolder','state','taskState','saveLanes','addTask','updateTask','moveTask','archiveTask','addProject','send','cancel','applyProposal','dismissProposal','undo','checkCodex','resetConversation','saveSettings','chooseCodex','export','backupStatus','backupChooseFolder','backupConfigure','backupNow','importPreview','importConfirm'];
 const api={};
+names.push('homeSuggestionsState','homeSuggestionsGenerate','homeSuggestionsDismiss','homeSuggestionReview');
+names.push('raindropState','raindropConnect','raindropCancelConnect','raindropDisconnect','raindropRefresh','raindropList','raindropMore','raindropDetail','raindropImportTask','raindropSetAI');
+names.push('raindropSummaryState','raindropSummarize','raindropSummaryCancel');
+names.push('raindropSummarizeTop');
+names.push('readingState','readingList','readingDetail','readingSave','readingMark','readingSetAuto','readingImportTask','readingSummaryState','readingSummarize','readingSummarizeTop','readingSummaryCancel');
 for(const name of names)api[name]=async(...args)=>{const result=await ipcRenderer.invoke(`michi:${name}`,...args);if(!result.ok)throw new Error(result.error);return result.value;};
 api.onEvent=callback=>{const handler=(_event,payload)=>callback(payload);ipcRenderer.on('michi:event',handler);return()=>ipcRenderer.removeListener('michi:event',handler);};
 api.onSlackLater=callback=>{const handler=(_event,payload)=>callback(payload);ipcRenderer.on('michi:slack-later',handler);return()=>ipcRenderer.removeListener('michi:slack-later',handler);};
+api.onRaindropSummary=callback=>{const handler=(_event,payload)=>callback(payload);ipcRenderer.on('michi:raindrop-summary',handler);return()=>ipcRenderer.removeListener('michi:raindrop-summary',handler);};
+api.onReadingSummary=callback=>{const handler=(_event,payload)=>callback(payload);ipcRenderer.on('michi:reading-summary',handler);return()=>ipcRenderer.removeListener('michi:reading-summary',handler);};
 contextBridge.exposeInMainWorld('michi',Object.freeze(api));
