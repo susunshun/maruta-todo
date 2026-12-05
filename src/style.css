@@ -471,3 +471,10 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .service-tile[data-service="slack"] svg>:nth-child(n+3):nth-child(-n+4){fill:#2eb67d;opacity:1}
 .service-tile[data-service="slack"] svg>:nth-child(n+5):nth-child(-n+6){fill:#ecb22e;opacity:1}
 .service-tile[data-service="slack"] svg>:nth-child(n+7){fill:#e01e5a;opacity:1}
+
+.orca-sessions form,.orca-sessions article{display:grid;gap:8px;margin-top:10px}
+.orca-sessions select,.orca-sessions input{width:100%;min-width:0;padding:8px;border:1px solid #cbd4cd;border-radius:6px;font:inherit}
+.orca-sessions article{border-top:1px solid #dce1da;padding-top:10px;overflow-wrap:anywhere}
+.orca-sessions small{font-size:11px;color:#526356}
+.orca-sessions form button,.orca-sessions article button{margin-right:12px}
+.orca-sessions [role=alert]{color:#923d37}

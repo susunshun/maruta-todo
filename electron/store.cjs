@@ -17,6 +17,7 @@ class Store {
     store.db.run(`PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),parent_id TEXT REFERENCES tasks(id),title TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '',due_date TEXT,estimate_minutes INTEGER,priority TEXT NOT NULL DEFAULT 'normal',status TEXT NOT NULL DEFAULT 'todo',version INTEGER NOT NULL DEFAULT 1,deleted INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS orca_sessions(task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,session_id TEXT NOT NULL,title TEXT NOT NULL,PRIMARY KEY(task_id,session_id));
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,mode TEXT NOT NULL,thread_id TEXT,scope_task_id TEXT NOT NULL DEFAULT '',UNIQUE(project_id,mode,scope_task_id));
       CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,conversation_id TEXT NOT NULL,role TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL);
@@ -71,6 +72,18 @@ class Store {
       [id,projectId,parentId,data.title,data.notes??'',data.due_date??null,data.estimate_minutes??null,data.priority??'normal',(parentId?this.defaultStatus(projectId):data.status??this.defaultStatus(projectId)),time,time,data.epic??'',parentId?data.subtask_done??0:0]);
     this.run('INSERT INTO task_positions(task_id,position) VALUES(?,(SELECT COALESCE(MAX(position),0)+1 FROM task_positions))',[id]);
     return this.task(id);
+  }
+  orcaSessions(taskId) {
+    return this.all('SELECT session_id AS id,title FROM orca_sessions WHERE task_id=? ORDER BY rowid',[taskId]);
+  }
+  setOrcaSession(taskId,id,title) {
+    const task=this.task(taskId);
+    if(!task||task.deleted)throw new Error('タスクが見つかりません。');
+    return this.transaction(()=>{
+      if(title===null)this.run('DELETE FROM orca_sessions WHERE task_id=? AND session_id=?',[taskId,id]);
+      else this.run('INSERT INTO orca_sessions VALUES(?,?,?) ON CONFLICT(task_id,session_id) DO UPDATE SET title=excluded.title',[taskId,id,title]);
+      return this.orcaSessions(taskId);
+    });
   }
   task(id) {return this.one('SELECT * FROM tasks WHERE id=?',[id]);}
   tasks(projectId) {return this.all('SELECT t.* FROM tasks t LEFT JOIN task_positions p ON p.task_id=t.id WHERE t.project_id=? AND t.deleted=0 ORDER BY COALESCE(p.position,t.rowid),t.created_at,t.rowid',[projectId]);}

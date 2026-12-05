@@ -6,6 +6,7 @@ const {RaindropAuth,loadRaindropClient}=require('./raindrop-auth.cjs');
 const {RaindropWorkspace}=require('./raindrop-workspace.cjs');
 const {ArticleSummaries}=require('./article-summaries.cjs');
 const {ReadingList}=require('./reading-list.cjs');
+const orca=require('./orca.cjs');
 const {safeLink}=require('./note-links.cjs');
 const {drain}=require('./task-inbox.cjs');
 const {safePermalink}=require('./slack.cjs');
@@ -175,6 +176,15 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
 
     handle('state',projectId=>state(projectId));
     handle('taskState',(projectId,taskId)=>{if(typeof taskId!=='string'||!taskId)throw new Error('タスクを指定してください。');return state(projectId,taskId);});
+    handle('orcaList',orca.sessions);
+    handle('orcaLinks',taskId=>store.orcaSessions(taskId));
+    handle('orcaLocate',orca.locate);
+    handle('orcaLink',async(taskId,value)=>{
+      const id=orca.sessionId(value);
+      const places=await orca.locate(id);
+      return store.setOrcaSession(taskId,id,places[0]?.title||id);
+    });
+    handle('orcaUnlink',(taskId,id)=>store.setOrcaSession(taskId,orca.sessionId(id),null));
     handle('addTask',data=>store.addTask(data));
     handle('updateTask',data=>store.updateTask(data));
     handle('moveTask',data=>store.moveTask(data));
