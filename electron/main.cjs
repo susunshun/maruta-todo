@@ -57,6 +57,31 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     chat=new ChatService(store,cwd,event=>{if(window&&!window.isDestroyed())window.webContents.send('michi:event',event);});
     session.defaultSession.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
     const slackDiagnostics=new SlackDiagnostics(app.getVersion());
+    const petBundle=path.join(path.dirname(html),'Maruta Pets.app');
+    const petStatusFile=path.join(app.getPath('appData'),'Maruta Pets','visibility.json');
+    async function petsVisible(){
+      try{
+        const status=JSON.parse(await fs.promises.readFile(petStatusFile,'utf8'));
+        if(status.bundle!==petBundle||!status.visible||!Number.isInteger(status.pid)||status.pid<=0)return false;
+        process.kill(status.pid,0);
+        return true;
+      }catch{return false;}
+    }
+    handle('petsVisible',petsVisible);
+    handle('setPetsVisible',async visible=>{
+      if(typeof visible!=='boolean'||process.platform!=='darwin')throw new Error('Petsの表示を変更できません。');
+      if(visible){
+        const error=await shell.openPath(petBundle);
+        if(error)throw new Error('Maruta Petsを起動できませんでした。'+error);
+      }else{
+        await execFileAsync(path.join(petBundle,'Contents/MacOS/MarutaPets'),['--hide']);
+      }
+      for(let attempt=0;attempt<50;attempt++){
+        if(await petsVisible()===visible)return visible;
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      throw new Error('Petsの表示状態を確認できませんでした。');
+    });
     handle('openExternal',value=>{const url=safeLink(value);if(!url)throw new Error('リンクを開けません。');return shell.openExternal(url);});
     let sharedGoogleClient=null,googleClientError='';
     try{sharedGoogleClient=loadGoogleClient();}catch(error){googleClientError=error.message;}

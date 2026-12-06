@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {transformSync} from '@babel/core';
 const require=createRequire(import.meta.url);
@@ -24,4 +25,5 @@ fs.mkdirSync('dist',{recursive:true});
 fs.writeFileSync('dist/app.js',`(()=>{'use strict';const modules=[${modules.join(',\n')}],cache={};function load(id){if(cache[id])return cache[id].exports;const [fn,deps]=modules[id],module={exports:{}};cache[id]=module;fn(spec=>{if(!(spec in deps))throw new Error('Unknown bundled module');return load(deps[spec]);},module,module.exports);return module.exports;}load(0);})();`);
 fs.copyFileSync('assets/maruta-log.svg','dist/maruta-log.svg');
 fs.copyFileSync('src/style.css','dist/app.css');fs.copyFileSync('src/index.html','dist/index.html');
+if(process.platform==='darwin')execFileSync('/bin/sh',['native/pets/build.sh'],{stdio:'inherit'});
 console.log(`Maruta TODO renderer built (${modules.length} bundled modules).`);
