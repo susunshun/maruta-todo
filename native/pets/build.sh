@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 app="../../dist/Maruta Pets.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp open-session.cjs Assets/dog-*.png Assets/silver-*.png "$app/Contents/Resources/"
+cp open-session.cjs Assets/dog-*.png Assets/silver-*.png Assets/silver-jump.gif "$app/Contents/Resources/"
 swiftc -O MarutaPets.swift -o "$app/Contents/MacOS/MarutaPets"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

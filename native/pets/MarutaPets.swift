@@ -163,35 +163,47 @@ final class PetView: NSView {
     }
     fileprivate var style = PetStyle(rawValue: UserDefaults.standard.string(forKey: "marutaPetStyle") ?? "") ?? .classic {
         didSet {
+            tick = 0
+            pose = .rest
             UserDefaults.standard.set(style.rawValue, forKey: "marutaPetStyle")
             needsDisplay = true
         }
     }
-    private let frames = Dictionary(uniqueKeysWithValues: PetStyle.allCases.map { style in
-        (style, Dictionary(uniqueKeysWithValues: Pose.allCases.map { pose in
-            let url = Bundle.main.url(forResource: style.rawValue + "-" + pose.rawValue, withExtension: "png")!
-            let source = CGImageSourceCreateWithURL(url as CFURL, nil)!
-            return (pose, CGImageSourceCreateImageAtIndex(source, 0, nil)!)
-        }))
+    private let classicFrames = Dictionary(uniqueKeysWithValues: Pose.allCases.map { pose in
+        let url = Bundle.main.url(forResource: "dog-" + pose.rawValue, withExtension: "png")!
+        let source = CGImageSourceCreateWithURL(url as CFURL, nil)!
+        return (pose, CGImageSourceCreateImageAtIndex(source, 0, nil)!)
     })
+    private let jumpFrames: [CGImage] = {
+        let url = Bundle.main.url(forResource: "silver-jump", withExtension: "gif")!
+        let source = CGImageSourceCreateWithURL(url as CFURL, nil)!
+        return (0..<CGImageSourceGetCount(source)).map { CGImageSourceCreateImageAtIndex(source, $0, nil)! }
+    }()
+    private var jumping: Bool { style == .silver && celebrating }
+    // All eight frames in silver-jump.gif have a 140 ms delay.
+    var frameInterval: TimeInterval { jumping ? 0.14 : 1.0 / 12.0 }
     private var pose = Pose.rest
     private var tick = 0
 
-    private static let lapFrames = 16
-    // Hold both the sprite and its screen position for two timer ticks.
     private static let ticksPerFrame = 2
-    private var runFrame: Int { tick / Self.ticksPerFrame }
-    private static let stride: [Pose] = [.rest, .lift, .wave, .lift]
-    private var running: Bool {
+    private static let celebration: [Pose] = [.rest, .lift, .wave, .wave, .lift, .wave, .lift, .rest]
+    private var celebrating: Bool {
         activity.working && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
     func advanceFrame() {
+        if style == .silver {
+            let next = jumping ? (tick + 1) % jumpFrames.count : 0
+            if next != tick {
+                tick = next
+                needsDisplay = true
+            }
+            return
+        }
         let previousPose = pose
-        let previousTick = tick
-        if running {
-            tick = (tick + 1) % (Self.lapFrames * Self.ticksPerFrame)
-            pose = Self.stride[runFrame % Self.stride.count]
+        if celebrating {
+            tick = (tick + 1) % (Self.celebration.count * Self.ticksPerFrame)
+            pose = Self.celebration[tick / Self.ticksPerFrame]
         } else if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             tick = 0
             pose = .rest
@@ -199,7 +211,7 @@ final class PetView: NSView {
             tick = (tick + 1) % 50
             pose = tick == 49 ? .blink : .rest
         }
-        if (running && tick % Self.ticksPerFrame == 0) || previousPose != pose || (previousTick != 0 && tick == 0) {
+        if previousPose != pose {
             needsDisplay = true
         }
     }
@@ -228,28 +240,14 @@ final class PetView: NSView {
         if let menu = menu { NSMenu.popUpContextMenu(menu, with: event, for: self) }
     }
     override func draw(_ dirtyRect: NSRect) {
-        var frame = style == .silver
+        let frame = style == .silver
             ? NSRect(x: bounds.midX - 48, y: 0, width: 96, height: 96)
             : NSRect(x: bounds.midX - 32, y: 3, width: 64, height: 102)
-        if let image = frames[style]?[pose],
+        if let image = style == .silver ? jumpFrames[jumping ? tick : 0] : classicFrames[pose],
            let context = NSGraphicsContext.current?.cgContext {
             context.saveGState()
             context.interpolationQuality = .none
             context.setShouldAntialias(false)
-            if running {
-                let angle = CGFloat(runFrame) * 2 * .pi / CGFloat(Self.lapFrames)
-                let width = (frame.width * 0.70).rounded()
-                let height = (frame.height * 0.70).rounded()
-                let radius = (bounds.width - width) / 2
-                let hop = CGFloat([0, 2, 4, 1][runFrame % Self.stride.count])
-                let x = bounds.midX + radius * sin(angle) - width / 2
-                let y = bounds.midY - height / 2 + 10 * cos(angle) + hop
-                frame = NSRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
-                if cos(angle) < 0 {
-                    context.translateBy(x: 2 * frame.midX, y: 0)
-                    context.scaleBy(x: -1, y: 1)
-                }
-            }
             context.draw(image, in: frame)
             context.restoreGState()
         }
@@ -479,10 +477,14 @@ final class Companion: NSObject, NSApplicationDelegate {
         pet.menu = menu
         poll()
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in self.poll() }
-        Timer.scheduledTimer(withTimeInterval: 1.0 / 12.0, repeats: true) { _ in
+        scheduleFrame()
+    }
+    private func scheduleFrame() {
+        Timer.scheduledTimer(withTimeInterval: pet.frameInterval, repeats: false) { _ in
             if self.panel.isVisible {
                 self.pet.advanceFrame()
             }
+            self.scheduleFrame()
         }
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
