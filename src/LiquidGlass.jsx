@@ -10,7 +10,7 @@ export default function LiquidGlass(){
  <feDisplacementMap in="SourceGraphic" in2="blurred" scale="65" xChannelSelector="R" yChannelSelector="G"/>
  </filter></defs></svg>;
 }
-const interactive='.sidebar .home-app-launchers .icon-btn,.view-switch button,.header-tools .btn,.home-suggest-generate';
+const interactive='.sidebar .home-app-launchers .icon-btn,.view-switch button,.header-tools .btn,.home-suggest-generate,.orca-linked-list button[aria-pressed="true"]';
 export function useGlassLighting(){
  useEffect(()=>{
   const preferences=['(prefers-reduced-motion: reduce)','(prefers-reduced-transparency: reduce)','(prefers-contrast: more)'].map(query=>window.matchMedia(query));

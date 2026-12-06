@@ -7,6 +7,8 @@ const {RaindropWorkspace}=require('./raindrop-workspace.cjs');
 const {ArticleSummaries}=require('./article-summaries.cjs');
 const {ReadingList}=require('./reading-list.cjs');
 const orca=require('./orca.cjs');
+const {createOverviewReader}=require('./orca-overview.cjs');
+const execFileAsync=require('node:util').promisify(require('node:child_process').execFile);
 const {safeLink}=require('./note-links.cjs');
 const {drain}=require('./task-inbox.cjs');
 const {safePermalink}=require('./slack.cjs');
@@ -176,9 +178,31 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
 
     handle('state',projectId=>state(projectId));
     handle('taskState',(projectId,taskId)=>{if(typeof taskId!=='string'||!taskId)throw new Error('タスクを指定してください。');return state(projectId,taskId);});
+    const launchingTasks=new Set();
+    handle('orcaWorkspaces',()=>orca.workspaces());
+    handle('orcaSummary',createOverviewReader({
+      readHistory:orca.summary,settings:()=>store.settings(),
+      clientFactory:()=>new CodexClient({cwd,executable:store.settings().codexPath||discoverCodex()})
+    }));
+    handle('orcaLaunch',async(taskId,worktreeId)=>{
+      const task=store.task(taskId);
+      if(!task||task.deleted)throw new Error('タスクが見つかりません。');
+      if(launchingTasks.has(taskId))throw new Error('このTodoのセッションを開始中です。');
+      launchingTasks.add(taskId);
+      try{
+        const id=await orca.launch(task,worktreeId);
+        try{return store.setOrcaSession(taskId,id,task.title);}
+        catch{throw new Error('セッションは開始済みです。紐付け用ID: orca_session_id:'+id);}
+      }finally{launchingTasks.delete(taskId);}
+    });
     handle('orcaList',orca.sessions);
     handle('orcaLinks',taskId=>store.orcaSessions(taskId));
-    handle('orcaLocate',orca.locate);
+    handle('orcaLocate',id=>orca.locate(id));
+    handle('orcaOpen',async(id,key)=>{
+      const result=await orca.openLocation(id,key);
+      if(result.opened)await execFileAsync('/usr/bin/open',['-b','com.stablyai.orca']);
+      return result;
+    });
     handle('orcaLink',async(taskId,value)=>{
       const id=orca.sessionId(value);
       const places=await orca.locate(id);
