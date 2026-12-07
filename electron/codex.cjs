@@ -108,7 +108,7 @@ class CodexClient {
       this.trace('codex.turn.complete', { status: turn.status, hasError: Boolean(turn.error) });
       if(active.cancelled||turn.status==='interrupted')active.reject(Object.assign(new Error('相談を中断しました。タスクは変更していません。'),{code:'CODEX_INTERRUPTED'}));
       else if(turn.status!=='completed')active.reject(Object.assign(new Error(`Codexの実行に失敗しました。${codexErrorMessage(turn.error?.message??'接続とモデルの利用状況を確認してください。')}`),{code:'CODEX_TURN_FAILED'}));
-      else {try{const output=JSON.parse(active.final??active.raw);active.resolve(output);}catch{this.trace('codex.output.invalid-json');active.reject(Object.assign(new Error('回答を変更案として読み取れませんでした。再度相談してください。'),{code:'CODEX_INVALID_JSON'}));}}
+      else {try{const output=JSON.parse(active.final??active.raw);active.resolve(output);}catch{this.trace('codex.output.invalid-json');active.reject(Object.assign(new Error('回答を変更案として読み取れませんでした。再度相談してください。'),{code:'CODEX_INVALID_JSON',...(active.skill?{skillResponseText:active.final??active.raw}:{})}));}}
       this.active=null;
     }
   }
@@ -169,7 +169,7 @@ class CodexClient {
     if(this.active)throw new Error('他の相談を実行中です。');
     let resolve,reject;const done=new Promise((a,b)=>{resolve=a;reject=b;});
     // turn/startより先に監視を設定し、非常に速い完了通知も取りこぼさない。
-    const active={threadId,turnId:null,onEvent,resolve,reject,raw:'',final:null,cancelled:false};this.active=active;
+    const active={threadId,skill,turnId:null,onEvent,resolve,reject,raw:'',final:null,cancelled:false};this.active=active;
     const abort=()=>{active.cancelled=true;if(active.turnId)this.request('turn/interrupt',{threadId,turnId:active.turnId}).catch(()=>this.stop(new Error('相談を中断しました。')));else this.stop(new Error('相談を中断しました。'));};
     signal?.addEventListener('abort',abort,{once:true});
     const timeout=setTimeout(()=>this.stop(Object.assign(new Error('相談がタイムアウトしました。接続を確認して再試行してください。'),{code:'CODEX_TURN_TIMEOUT'})),180000);

@@ -2,6 +2,31 @@ import React,{useEffect,useState} from 'react';
 const api=window.michi;
 const blank={name:'',skill:null,format:'タイトル\nAI要約',instruction:''};
 
+function SkillLog({id,busy}){
+ const [open,setOpen]=useState(false),[log,setLog]=useState(''),[notice,setNotice]=useState('');
+ useEffect(()=>{
+  if(!open)return;
+  let active=true;
+  async function read(){
+   try{const value=await api.homePageLog(id);if(active)setLog(value);}
+   catch{if(active)setNotice('診断ログを読み取れませんでした。');}
+  }
+  void read();
+  const timer=busy?setInterval(read,1000):null;
+  return()=>{active=false;clearInterval(timer);};
+ },[id,open,busy]);
+ async function copy(){
+  try{const value=await api.homePageCopyLog(id);setLog(value);setNotice('コピーしました。');}
+  catch{setNotice('表示されたログを選択してコピーしてください。');}
+ }
+ return <details className="slack-output-format" onToggle={e=>{setOpen(e.currentTarget.open);setNotice('');}}>
+  <summary>診断ログ</summary>
+  {open&&<><p>コピーするログには、スキルの取得結果も含まれます。</p><pre className="slack-diagnostic-log">{log||'読み込み中…'}</pre>
+   <button className="btn small" disabled={!log} onClick={copy}>診断ログをコピー</button>
+   {notice&&<p role="status">{notice}</p>}</>}
+ </details>;
+}
+
 function PageResult({page,onEdit}){
  const [result,setResult]=useState(null),[busy,setBusy]=useState(true),[refresh,setRefresh]=useState(0);
  useEffect(()=>{
@@ -28,6 +53,7 @@ function PageResult({page,onEdit}){
   {result?.items?.length>0&&<ul>{result.items.map((item,i)=><li key={i}><strong>{item.title}</strong><p>{item.summary}</p>{item.details.map(({label,value})=><div key={label}><small>{label}</small> {value}</div>)}</li>)}</ul>}
   {result&&!result.error&&!result.items.length&&<p className="google-read-note">確認した範囲に該当する情報はありません。</p>}
   {result?.updatedAt&&<small>取得 {new Date(result.updatedAt).toLocaleString('ja-JP')}</small>}
+  <SkillLog id={page.id} busy={Boolean(page.skill&&busy)}/>
  </article>;
 }
 

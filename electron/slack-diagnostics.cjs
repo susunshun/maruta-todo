@@ -32,7 +32,7 @@ function commandFailureKind(output) {
   return 'unknown';
 }
 
-class SlackDiagnostics {
+class OperationDiagnostics {
   constructor(version) {
     this.header = `Maruta TODO ${version} | ${process.platform}/${process.arch}`;
     this.lines = [];
@@ -68,4 +68,4 @@ class SlackDiagnostics {
   }
 }
 
-module.exports = { SlackDiagnostics, errorFields, commandFailureKind };
+module.exports = { OperationDiagnostics, SlackDiagnostics:OperationDiagnostics, errorFields, commandFailureKind };
