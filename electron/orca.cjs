@@ -10,12 +10,13 @@ function sessionId(value){
   return id;
 }
 async function query(args){
+  const startsAgent=args[1]==='launch'||args[1]==='create';
   try{
-    const {stdout}=await run(executable,[...args,'--environment','local','--json'],{timeout:args[1]==='launch'?90000:10000,maxBuffer:16*1024*1024});
+    const {stdout}=await run(executable,[...args,'--environment','local','--json'],{timeout:startsAgent?90000:10000,maxBuffer:16*1024*1024});
     const reply=JSON.parse(stdout);
     if(reply.ok)return reply.result;
   }catch(error){
-    if(args[1]==='launch'&&error.code!=='ENOENT')throw new Error('開始結果を確認できません。再度開始する前にOrcaのセッション一覧を確認してください。');
+    if(startsAgent&&error.code!=='ENOENT')throw new Error('開始結果を確認できません。再度開始する前にOrcaのセッション一覧を確認してください。');
     if(error.code==='ENOENT')throw new Error('Orca CLIが見つかりません。Orcaのインストール先を確認してください。');
   }
   throw new Error('Orcaに照会できませんでした。ローカルのOrcaが起動しているか、セッションIDが正しいか確認してください。');
@@ -104,15 +105,27 @@ async function workspaces(request=query){
         repoKey:w.repoId,repo:root?path.basename(root):w.repoId};
     });
 }
-async function launch(task,worktreeId,request=query){
+async function launch(task,target,request=query){
   const options=await workspaces(request);
-  if(!options.some(w=>w.id===worktreeId))throw new Error('開始先のワークツリーを選び直してください。');
   const prompt=['次のTodoの目的と、最初に取り組む作業を整理してください。',task.title,task.notes].filter(Boolean).join('\n\n');
-  const result=await request(['agent','launch','--agent','codex','--surface','chat','--worktree','id:'+worktreeId,'--prompt',prompt]);
+  let worktreeId,args;
+  if(typeof target==='string'){
+    worktreeId=target;
+    if(!options.some(w=>w.id===worktreeId))throw new Error('開始先のワークツリーを選び直してください。');
+    args=['agent','launch','--agent','codex','--surface','chat','--worktree','id:'+worktreeId,'--prompt',prompt];
+  }else{
+    const repo=target?.repoKey;
+    const name=typeof target?.name==='string'?target.name.trim():'';
+    if(!repo||!options.some(w=>w.repoKey===repo))throw new Error('作成先のリポジトリを選び直してください。');
+    if(!name||name.length>120||/[\x00-\x1f]/.test(name)||name.startsWith('-'))throw new Error('ワークツリー名を確認してください。');
+    args=['worktree','create','--repo','id:'+repo,'--name',name,'--no-parent','--agent','codex','--surface','chat','--prompt',prompt];
+  }
+  const result=await request(args);
+  worktreeId??=result.worktree?.id??result.worktreeId??result.id;
   const launch=result.launch??result;
   const outcome=launch.outcome;
   if(outcome?.kind==='structured'&&outcome.sessionId)return sessionId(outcome.sessionId);
-  if(outcome?.kind==='terminal'&&outcome.handle){
+  if(outcome?.kind==='terminal'&&outcome.handle&&worktreeId){
     const list=await request(['terminal','list','--worktree','id:'+worktreeId,'--limit','10000']);
     const pane=list.terminals.find(t=>t.handle===outcome.handle);
     if(pane){

@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useCallback,useEffect,useRef,useState} from 'react';
 import HomeFeedHeading from './HomeFeedHeading.jsx';
 import {defaultFields,displayFields,failureKinds} from '../electron/skill-list-format.cjs';
 const api=window.michi;
@@ -68,31 +68,40 @@ function ApprovalRequests({revision}){
  </section>)}{error&&<p role="alert">{error}</p>}</>;
 }
 
-function PageResult({page,Icon,onSettings}){
+function PageResult({page,Icon,onSettings,autoRefresh,checkOnMount}){
  const [linkError,setLinkError]=useState('');
  async function openSource(event,url){
   event.preventDefault();setLinkError('');
   try{await api.openExternal(url);}catch(error){setLinkError(error.message);}
  }
- const [result,setResult]=useState(null),[busy,setBusy]=useState(true),[refresh,setRefresh]=useState(0);
+ const [result,setResult]=useState(null),[busy,setBusy]=useState(false);
+ const alive=useRef(false),pending=useRef(false),savedOnMount=useRef(checkOnMount);
+ const hasSkill=Boolean(page.skill);
+ const check=useCallback(async force=>{
+  if(pending.current||!hasSkill)return;
+  pending.current=true;setBusy(true);
+  try{const value=await api.homePageCheck(page.id,force);if(alive.current)setResult(value);}
+  catch(error){if(alive.current)setResult(old=>({...old,error:error.message}));}
+  finally{pending.current=false;if(alive.current)setBusy(false);}
+ },[page.id,hasSkill]);
  useEffect(()=>{
-  if(!page.skill)return;
-  let active=true,pending=false;
-  async function check(force){
-   if(pending)return;
-   pending=true;setBusy(true);
-   try{const value=await api.homePageCheck(page.id,force);if(active)setResult(value);}
-   catch(error){if(active)setResult(old=>({...old,error:error.message}));}
-   finally{pending=false;if(active)setBusy(false);}
-  }
+  alive.current=true;
+  if(savedOnMount.current)void check(true);
+  else if(page.skill)api.homePageCheck(page.id,'cached').then(value=>{
+   if(alive.current&&value)setResult(old=>old??value);
+  }).catch(()=>{});
+  return()=>{alive.current=false;if(pending.current)void api.skillCancel(page.revision).catch(()=>{});};
+ },[page.revision,check]);
+ useEffect(()=>{
+  if(!autoRefresh||!page.skill)return;
   function onVisible(){if(document.visibilityState==='visible')void check(false);}
-  void check(refresh>0);
+  onVisible();
   const timer=setInterval(onVisible,15*60*1000);
   document.addEventListener('visibilitychange',onVisible);
-  return()=>{active=false;if(pending)void api.skillCancel(page.revision).catch(()=>{});clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
- },[page.id,page.skill?.path,refresh]);
+  return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
+ },[autoRefresh,check]);
  return <section className="portal-result" aria-label={page.name}>
-  <HomeFeedHeading Icon={Icon} updatedAt={result?.updatedAt} busy={page.skill&&busy} disabled={!page.skill} onRefresh={()=>setRefresh(n=>n+1)} onSettings={onSettings}>{page.name} {result?.items&&<span>{result.items.length}</span>}</HomeFeedHeading>
+  <HomeFeedHeading Icon={Icon} updatedAt={result?.updatedAt} busy={page.skill&&busy} disabled={!page.skill} onRefresh={()=>check(true)} onSettings={onSettings}>{page.name} {result?.items&&<span>{result.items.length}</span>}</HomeFeedHeading>
   {page.skill&&busy&&<button className="text-btn" onClick={()=>api.skillCancel(page.revision).catch(error=>setResult(old=>({...old,error:error.message})))}>取得を中断</button>}
   {page.skill&&busy&&<ApprovalRequests revision={page.revision}/>}
   {!page.skill&&<p className="google-read-note">更新チェック設定から取得スキルを選んでください。</p>}
@@ -109,7 +118,7 @@ function PageResult({page,Icon,onSettings}){
  </section>;
 }
 
-export default function HomePages({settingsOpen,openSettings,closeSettings,Icon}){
+export default function HomePages({autoRefresh,settingsOpen,openSettings,closeSettings,Icon}){
  const dialog=useRef(null);
  useEffect(()=>{
   if(!settingsOpen)return;
@@ -118,6 +127,7 @@ export default function HomePages({settingsOpen,openSettings,closeSettings,Icon}
  },[settingsOpen]);
  const [pages,setPages]=useState([]),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  useEffect(()=>{let active=true;api.homePages().then(value=>{if(active)setPages(value);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
+ const [savedRevision,setSavedRevision]=useState(null);
  const [skills,setSkills]=useState([]),[loading,setLoading]=useState(false);
  async function loadSkills(){
   setLoading(true);setError('');
@@ -129,17 +139,21 @@ export default function HomePages({settingsOpen,openSettings,closeSettings,Icon}
  }
  async function apply(remove=false){
   setError('');setBusy(true);
-  try{setPages(await (remove?api.homePageRemove(draft.id):api.homePageSave(draft)));setDraft(null);closeSettings();}
+  try{
+   const next=await (remove?api.homePageRemove(draft.id):api.homePageSave(draft));
+   const saved=remove?null:next.find(page=>!pages.some(old=>old.revision===page.revision));
+   setSavedRevision(saved?.revision);setPages(next);setDraft(null);closeSettings();
+  }
   catch(e){setError(e.message);}finally{setBusy(false);}
  }
  function close(){if(!busy){setDraft(null);closeSettings();}}
  return <>
   {error&&!settingsOpen&&<p className="google-error" role="alert">{error}</p>}
-  {pages.map(page=><PageResult key={page.revision} page={page} Icon={Icon} onSettings={()=>{edit(page);openSettings();}}/>)}
+  {pages.map(page=><PageResult key={page.revision} page={page} Icon={Icon} autoRefresh={autoRefresh} checkOnMount={savedRevision===page.revision} onSettings={()=>{edit(page);openSettings();}}/>)}
   {settingsOpen&&<dialog ref={dialog} className="modal skill-settings" aria-labelledby="skill-settings-title" onCancel={e=>{e.preventDefault();close();}}>
    <header className="modal-title"><h2 id="skill-settings-title">更新チェック設定</h2><button className="icon-btn" disabled={busy} aria-label="更新チェック設定を閉じる" onClick={close}><Icon name="close"/></button></header>
    {error&&<p className="google-error" role="alert">{error}</p>}
-   {!draft&&<><p className="skill-help">社内のお知らせや新着記事を定期的に読み取り、タイトルと要約をホームに表示します。チェックごとに情報を取得するスキルと、取り上げる記事の条件を指定できます。ホームを表示中は約15分ごとに更新します。</p><div className="action-tools"><button onClick={()=>edit(blank)}>更新チェックを追加</button></div>
+   {!draft&&<><p className="skill-help">社内のお知らせや新着記事を定期的に読み取り、タイトルと要約をホームに表示します。チェックごとに情報を取得するスキルと、取り上げる記事の条件を指定できます。自動更新がオンの間は、ホームを表示中に約15分ごとに更新します。</p><div className="action-tools"><button onClick={()=>edit(blank)}>更新チェックを追加</button></div>
     {pages.map(page=><div className="skill-setting-row" key={page.id}><strong>{page.name}</strong><button className="text-btn" onClick={()=>edit(page)}>編集</button></div>)}<ResponseGuide/></>}
   {draft&&<form className="slack-instructions portal-form" onSubmit={e=>{e.preventDefault();void apply();}}>
    <label htmlFor="portal-name">ホームでの表示名（任意）</label><input id="portal-name" value={draft.name} maxLength={100} placeholder="社内のお知らせ" onChange={e=>setDraft({...draft,name:e.target.value})}/>

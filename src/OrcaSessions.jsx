@@ -31,6 +31,12 @@ function SessionSummary({id}){
 export default function OrcaSessions({taskId,saveTask}){
   const [links,setLinks]=useState([]),[options,setOptions]=useState(null);
   const [workspaces,setWorkspaces]=useState(null),[workspace,setWorkspace]=useState('');
+  const [createTree,setCreateTree]=useState(false),[treeName,setTreeName]=useState('');
+  const repositories=[...new Map((workspaces||[]).filter(w=>w.repoKey).map(w=>[w.repoKey,w.repo])).entries()];
+  async function chooseDestination(create){
+    setOptions(null);setWorkspaces(null);setWorkspace('');setTreeName('');setCreateTree(create);
+    setWorkspaces(await api.orcaWorkspaces());
+  }
   const [selectedId,setSelectedId]=useState(null),[live,setLive]=useState(new Map());
   const link=links.find(item=>item.id===selectedId)??links[0];
   useEffect(()=>{
@@ -69,21 +75,27 @@ export default function OrcaSessions({taskId,saveTask}){
   }
   return <section className="subtasks-section orca-sessions">
     <div className="subtasks-heading"><h2>Orca 作業セッション <span>{links.length}件</span></h2>
-      <div className="action-tools"><button disabled={busy} onClick={()=>perform(async()=>{
-        setOptions(null);setWorkspace('');setWorkspaces(await api.orcaWorkspaces());
-      })}>新規セッション</button>
+      <div className="action-tools"><button disabled={busy} onClick={()=>perform(()=>chooseDestination(false))}>新規セッション</button>
+      <button disabled={busy} onClick={()=>perform(()=>chooseDestination(true))}>新規ワークツリー</button>
       <button className="text-btn" disabled={busy} onClick={()=>perform(async()=>{
         setWorkspaces(null);setValue('');setOptions([]);setOptions(await api.orcaList());
       })}>セッションを選ぶ</button></div></div>
     {workspaces!==null&&<form onSubmit={e=>{e.preventDefault();perform(async()=>{
       if(!await saveTask())throw new Error('Todoの編集内容を保存してから開始してください。');
-      const next=await api.orcaLaunch(taskId,workspace);
+      const next=await api.orcaLaunch(taskId,createTree?{repoKey:workspace,name:treeName.trim()}:workspace);
       setSelectedId(next.find(item=>!links.some(old=>old.id===item.id))?.id??selectedId);
       setLinks(next);setWorkspaces(null);
     });}}>
-      <OrcaPicker mode="workspace" items={workspaces} selected={workspace} onSelect={setWorkspace} disabled={busy}/>
+      {createTree?<fieldset className="orca-picker" disabled={busy}>
+        <legend>新規ワークツリーの作成</legend>
+        <label>作成先のリポジトリ<select value={workspace} onChange={e=>setWorkspace(e.target.value)}>
+          <option value="">{repositories.length?'リポジトリを選択':'作成先の候補がありません'}</option>
+          {repositories.map(([id,name])=><option key={id} value={id}>{name}</option>)}
+        </select></label>
+        <label>ワークツリー名<input required maxLength={120} placeholder="例：fix-home-layout" value={treeName} onChange={e=>setTreeName(e.target.value)}/></label>
+      </fieldset>:<OrcaPicker mode="workspace" items={workspaces} selected={workspace} onSelect={setWorkspace} disabled={busy}/>}
       <small>TodoのタイトルとメモをCodexに渡し、最初の作業の整理を依頼します。</small>
-      <div><button className="btn primary small" disabled={busy||!workspace}>開始して紐付ける</button>
+      <div><button className="btn primary small" disabled={busy||!workspace||(createTree&&!treeName.trim())}>{createTree?'作成して紐付ける':'開始して紐付ける'}</button>
       <button type="button" className="text-btn" disabled={busy} onClick={()=>setWorkspaces(null)}>閉じる</button></div>
     </form>}
     {options!==null&&<form onSubmit={e=>{e.preventDefault();perform(()=>attach(value));}}>

@@ -667,3 +667,6 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .home-feed-heading button{white-space:nowrap}
 .home-feed-heading h2{min-width:0}
 .home-suggestions .home-feed-heading{flex-wrap:wrap}
+
+.home-refresh-switch{display:inline-flex;align-items:center;gap:6px;padding:5px 8px;color:var(--secondary);font-size:11px}
+.home-refresh-switch[aria-checked=true] .pets-switch{background:#557da4;justify-content:flex-end}
