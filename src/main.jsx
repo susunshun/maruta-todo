@@ -134,9 +134,9 @@ function App(){
   ['chat','Google Chat'],['raindrop','Raindrop'],['reading','Reading List']
  ].map(([service,label])=>{
   const slack=service==='slack';
-  return <button key={service} type="button" className="service-tile" data-service={service} title={label+'を開く'} aria-label={label+'を開く'}
+  return <button key={service} type="button" className="service-tile" data-service={service} title={label+(service==='chat'?'をブラウザで開く':'を開く')} aria-label={label+(service==='chat'?'をブラウザで開く':'を開く')}
    aria-pressed={slack?undefined:home&&homeService===service} aria-haspopup={slack?'dialog':undefined} aria-expanded={slack?laterOpen:undefined}
-   onClick={()=>slack?setLaterOpen(true):openHome(service)}>
+   onClick={()=>slack?setLaterOpen(true):service==='chat'?api.openExternal('https://chat.google.com/').catch(showError):openHome(service)}>
    {slack?<SlackIcon size={18}/>:<ServiceIcon service={service} size={18}/>}
   </button>;
  })}

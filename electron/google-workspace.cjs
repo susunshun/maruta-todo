@@ -1,5 +1,6 @@
 'use strict';
 const {safeLink}=require('./note-links.cjs');
+const {promptPreview}=require('./google-mcp.cjs');
 const DAY=86400000;
 const clip=(value,size=1000)=>String(value??'').slice(0,size);
 function apiURL(base,params){const url=new URL(base);url.search=new URLSearchParams(params).toString();return url.href;}
@@ -14,21 +15,43 @@ function messageBody(payload){
 }
 function chatItem(message,space){return {key:'chat:'+message.name,service:'chat',resource:message.name,title:clip((message.text??message.formattedText??'添付・カード付きメッセージ').split('\n')[0],300),sender:clip(message.sender?.displayName??space.displayName??'Google Chat',200),spaceName:space.name,spaceLabel:clip(space.displayName??'ダイレクトメッセージ',200),time:message.createTime??null,summary:clip(message.text??message.formattedText??'本文のないメッセージです。元のChatで確認してください。',700),body:clip(message.text??message.formattedText??'',40000),url:safeLink(space.spaceUri)||'https://chat.google.com/'};}
 class GoogleWorkspace{
- constructor(auth,store,{clock=Date.now}={}){this.auth=auth;this.store=store;this.clock=clock;this.reset();}
+ constructor(auth,store,{clock=Date.now,mcp=null}={}){this.mcp=mcp;this.auth=auth;this.store=store;this.clock=clock;this.reset();}
  reset(){this.generation=(this.generation??0)+1;this.feeds={};this.spaces=[];this.spacePage=null;this.pending=null;}
  state(){
-  const auth=this.auth.status(),account=auth.account?.id,selected=this.store.settings()['googleSpaces:'+account]??[];
-  const saved=account?this.store.googleSavedItems(account):[];
-  return {...auth,busy:Boolean(this.pending),today:dayBounds(this.clock).date,selectedSpaces:selected,spaces:this.spaces,nextSpacePage:this.spacePage,
+  const auth=this.auth?.status()??{services:[],connected:false},account=auth.account?.id,selected=this.store.settings()['googleSpaces:'+account]??[];
+  const services=this.services(auth);
+  return {...auth,services,mcpEnabled:Boolean(this.mcp),prompts:promptPreview(dayBounds(this.clock,2),this.store.settings().googleMcpInstructions??{}),mcpInstructions:this.store.settings().googleMcpInstructions??{},mcpFolder:this.store.settings().googleMcpFolder??null,busy:Boolean(this.pending),today:dayBounds(this.clock).date,selectedSpaces:selected,spaces:this.spaces,nextSpacePage:this.spacePage,
    feeds:Object.fromEntries(Object.entries(this.feeds).map(([service,value])=>{
+    const owner=this.owner(service);
+    const saved=owner?this.store.googleSavedItems(owner):[];
     const live=value.items??[],keys=new Set(live.map(i=>i.key));
     const retained=service==='calendar'?[]:saved.filter(i=>i.service===service&&!keys.has(i.key)).map(item=>({...item,savedLocally:true}));
-    return [service,{...value,items:[...live,...retained].map(item=>({...item,...this.store.googleItemState(account,item.key)}))}];
+    return [service,{...value,items:[...live,...retained].map(item=>({...item,...this.store.googleItemState(owner,item.key)}))}];
    }))};
  }
- async listSpaces(more=false){if(!this.auth.status().services.includes('chat'))return this.state();const generation=this.generation,account=this.auth.status().account?.id;if(!account)throw new Error('Googleに接続してください。');const data=await this.auth.request(apiURL('https://chat.googleapis.com/v1/spaces',{pageSize:100,...(more&&this.spacePage?{pageToken:this.spacePage}:{})}));if(generation!==this.generation)return this.state();const next=(data.spaces??[]).filter(s=>/^spaces\/[\w-]+$/.test(s.name));this.spaces=[...new Map([...(more?this.spaces:[]),...next].map(s=>[s.name,{name:s.name,displayName:clip(s.displayName??(s.spaceType==='DIRECT_MESSAGE'?'ダイレクトメッセージ':'グループチャット'),200),spaceUri:safeLink(s.spaceUri)}])).values()];this.spacePage=data.nextPageToken??null;return this.state();}
- setSpaces(names){if(!Array.isArray(names)||names.length>10||names.some(name=>!this.spaces.some(s=>s.name===name)))throw new Error('確認するChatスペースを一覧から10件以内で選んでください。');const account=this.auth.status().account?.id;if(!account)throw new Error('Googleに接続してください。');this.generation++;this.pending=null;this.store.setSettings({['googleSpaces:'+account]:[...new Set(names)]});delete this.feeds.chat;return this.state();}
- async gmail(){const data=await this.auth.request(apiURL('https://gmail.googleapis.com/gmail/v1/users/me/messages',{q:'in:inbox is:unread',maxResults:20}));const account=this.auth.status().account;
+ setMcpInstructions(input){
+  const instructions={};
+  for(const service of ['gmail','calendar','home']){
+   const value=input?.[service]??(service==='home'?this.store.settings().googleMcpInstructions?.home??'':undefined);
+   if(typeof value!=='string'||value.length>2000)throw new Error('各サービスの追加指示は2000文字以内で入力してください。');
+   instructions[service]=value.trim();
+  }
+  this.store.setSettings({googleMcpInstructions:instructions});
+  this.generation++;
+  this.pending=null;
+  return this.state();
+ }
+ services(auth){return this.mcp?['gmail','calendar',...(auth.connected&&auth.services.includes('chat')?['chat']:[])]:auth.services;}
+ owner(service){
+  if(this.mcp&&service!=='chat'){
+   const email=this.feeds[service]?.account;
+   return email?(this.store.settings()['googleMcpOwner:'+email]??'mcp:'+email):null;
+  }
+  return this.auth?.status().account?.id;
+ }
+ async listSpaces(more=false){if(!this.auth?.status().services.includes('chat'))return this.state();const generation=this.generation,account=this.auth?.status().account?.id;if(!account)throw new Error('Googleに接続してください。');const data=await this.auth.request(apiURL('https://chat.googleapis.com/v1/spaces',{pageSize:100,...(more&&this.spacePage?{pageToken:this.spacePage}:{})}));if(generation!==this.generation)return this.state();const next=(data.spaces??[]).filter(s=>/^spaces\/[\w-]+$/.test(s.name));this.spaces=[...new Map([...(more?this.spaces:[]),...next].map(s=>[s.name,{name:s.name,displayName:clip(s.displayName??(s.spaceType==='DIRECT_MESSAGE'?'ダイレクトメッセージ':'グループチャット'),200),spaceUri:safeLink(s.spaceUri)}])).values()];this.spacePage=data.nextPageToken??null;return this.state();}
+ setSpaces(names){if(!Array.isArray(names)||names.length>10||names.some(name=>!this.spaces.some(s=>s.name===name)))throw new Error('確認するChatスペースを一覧から10件以内で選んでください。');const account=this.auth?.status().account?.id;if(!account)throw new Error('Googleに接続してください。');this.generation++;this.pending=null;this.store.setSettings({['googleSpaces:'+account]:[...new Set(names)]});delete this.feeds.chat;return this.state();}
+ async gmail(){const data=await this.auth.request(apiURL('https://gmail.googleapis.com/gmail/v1/users/me/messages',{q:'in:inbox is:unread',maxResults:20}));const account=this.auth?.status().account;
   const items=await Promise.all((data.messages??[]).map(async m=>{const value=await this.auth.request(apiURL('https://gmail.googleapis.com/gmail/v1/users/me/messages/'+encodeURIComponent(m.id),{format:'metadata'}));const header=name=>decodeHeader(clip(value.payload?.headers?.find(h=>h.name.toLowerCase()===name)?.value,500));return {key:'gmail:'+value.id,service:'gmail',resource:value.id,title:clip(header('subject')||'（件名なし）',300),sender:header('from'),time:new Date(Number(value.internalDate)||this.clock()).toISOString(),summary:decodeEntities(clip(value.snippet,700)),url:`https://mail.google.com/mail/?authuser=${encodeURIComponent(account.email)}#all/${encodeURIComponent(value.threadId??value.id)}`};}));
   return {items,hasMore:Boolean(data.nextPageToken),coverage:'受信トレイの未読メール・最新20件'};
  }
@@ -38,12 +61,31 @@ class GoogleWorkspace{
   const success=results.filter(r=>r.status==='fulfilled').map(r=>r.value),failed=results.filter(r=>r.status==='rejected');if(!success.length)throw failed[0].reason;
   return {items:success.flatMap(r=>r.items).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time)),hasMore:success.some(r=>r.hasMore),coverage:`選択した${names.length}スペース・直近7日・各20件（未読状態は取得しません）`,...(failed.length?{warning:`${failed.length}スペースを取得できませんでした。設定とアクセス権を確認してください。`}:{})};
  }
- refresh(){if(this.pending)return this.pending;const auth=this.auth.status();if(!auth.connected)return Promise.resolve(this.state());const generation=this.generation;
-  const pending=(async()=>{await Promise.all(auth.services.map(async service=>{try{const value=await this[service]();if(generation===this.generation)this.feeds[service]={...value,updatedAt:new Date(this.clock()).toISOString(),error:null};}catch(error){if(generation===this.generation)this.feeds[service]={...this.feeds[service],error:error.message,reauth:Boolean(error.reauth)};}}));return this.state();})().finally(()=>{if(this.pending===pending)this.pending=null;});this.pending=pending;return pending.then(()=>this.state());
+ refresh(){if(this.pending)return this.pending;const auth=this.auth?.status()??{services:[],connected:false};if(!auth.connected&&!this.mcp)return Promise.resolve(this.state());const generation=this.generation;
+  const pending=Promise.all(this.services(auth).map(async service=>{
+   try{
+    const useMcp=this.mcp&&service!=='chat';
+    const hints=this.store.settings().googleMcpInstructions??{};
+    const value=useMcp?await this.mcp.list(service,dayBounds(this.clock,2),hints[service],hints.home):await this[service]();
+    if(generation!==this.generation)return;
+    if(useMcp){
+     // Reuse this mailbox's existing local marks and task links across the transport change.
+     const key='googleMcpOwner:'+value.account;
+     if(!this.store.settings()[key]){
+      const sameAccount=auth.account?.email?.toLowerCase()===value.account;
+      this.store.setSettings({[key]:sameAccount?auth.account.id:'mcp:'+value.account});
+     }
+    }
+    this.feeds[service]={...value,updatedAt:new Date(this.clock()).toISOString(),error:null};
+   }catch(error){
+    if(generation===this.generation)this.feeds[service]={...this.feeds[service],error:error.message,reauth:Boolean(error.reauth)};
+   }
+  })).then(()=>{if(this.pending===pending)this.pending=null;return this.state();});
+  this.pending=pending;return pending;
  }
  item(key){const item=Object.values(this.state().feeds).flatMap(f=>f.items??[]).find(item=>item.key===key);if(!item)throw new Error('一覧を更新して、項目を選択し直してください。');return item;}
- async detail(key){const generation=this.generation,account=this.auth.status().account?.id,item=this.item(key);let detail=item;if(item.service==='gmail'){const m=await this.auth.request(apiURL('https://gmail.googleapis.com/gmail/v1/users/me/messages/'+encodeURIComponent(item.resource),{format:'full'}));detail={...item,...messageBody(m.payload)};}else if(item.service==='chat'){const space=this.spaces.find(s=>s.name===item.spaceName)??{name:item.spaceName,displayName:item.spaceLabel};const m=await this.auth.request('https://chat.googleapis.com/v1/'+item.resource);detail={...item,...chatItem(m,space)};}if(generation!==this.generation||this.auth.status().account?.id!==account)throw new Error('Googleの接続が変更されました。');return {...detail,...this.store.googleItemState(account,key)};}
- mark(key,value){const item=this.item(key);this.store.markGoogleItem(this.auth.status().account?.id,key,value,item);return this.state();}
- async importTask({key,projectId,title,dueDate}){const account=this.auth.status().account?.id;if(!account)throw new Error('Googleに接続してください。');const item=await this.detail(key);if(this.auth.status().account?.id!==account)throw new Error('Googleの接続が変更されました。');return this.store.importGoogle({account,key,projectId,title,dueDate,item});}
+ async detail(key){const generation=this.generation,item=this.item(key),account=this.owner(item.service);let detail=item;if(this.mcp&&item.service==='gmail'){detail={...item,...await this.mcp.detail(this.feeds.gmail.account,item.resource,this.store.settings().googleMcpInstructions?.gmail)};}else if(item.service==='gmail'){const m=await this.auth.request(apiURL('https://gmail.googleapis.com/gmail/v1/users/me/messages/'+encodeURIComponent(item.resource),{format:'full'}));detail={...item,...messageBody(m.payload)};}else if(item.service==='chat'){const space=this.spaces.find(s=>s.name===item.spaceName)??{name:item.spaceName,displayName:item.spaceLabel};const m=await this.auth.request('https://chat.googleapis.com/v1/'+item.resource);detail={...item,...chatItem(m,space)};}if(generation!==this.generation||this.owner(item.service)!==account)throw new Error('Googleの接続が変更されました。');return {...detail,...this.store.googleItemState(account,key)};}
+ mark(key,value){const item=this.item(key);this.store.markGoogleItem(this.owner(item.service),key,value,item);return this.state();}
+ async importTask({key,projectId,title,dueDate}){const account=this.owner(this.item(key).service);if(!account)throw new Error('Googleに接続してください。');const item=await this.detail(key);if(this.owner(item.service)!==account)throw new Error('Googleの接続が変更されました。');return this.store.importGoogle({account,key,projectId,title,dueDate,item});}
 }
 module.exports={GoogleWorkspace,dayBounds,messageBody,htmlText,decodeEntities,decodeHeader,chatItem};

@@ -5,8 +5,6 @@ import {execFileSync} from 'node:child_process';
 const require=createRequire(import.meta.url);
 if(process.platform!=='darwin')throw new Error('Macで実行してください。');
 const metadata=JSON.parse(fs.readFileSync('package.json','utf8'));
-const {loadGoogleClient}=require('../electron/google-client.cjs');
-const googleClient=loadGoogleClient({directory:path.resolve('electron')});
 const {loadRaindropClient}=require('../electron/raindrop-auth.cjs');
 const raindropClient=loadRaindropClient({directory:path.resolve('electron')});
 const electronBinary=require('electron');
@@ -16,8 +14,7 @@ if(fs.existsSync(target))throw new Error('release/Maruta TODO.app がすでに�
 fs.mkdirSync('release',{recursive:true});fs.cpSync(sourceBundle,target,{recursive:true,verbatimSymlinks:true});
 const appDir=path.join(target,'Contents/Resources/app');fs.mkdirSync(appDir,{recursive:true});
 fs.copyFileSync('THIRD-PARTY-NOTICES.txt',path.join(appDir,'THIRD-PARTY-NOTICES.txt'));
-for(const name of ['electron','dist'])fs.cpSync(name,path.join(appDir,name),{recursive:true});
-if(googleClient)fs.writeFileSync(path.join(appDir,'electron/google-oauth-client.json'),JSON.stringify({installed:{client_id:googleClient.clientId,client_secret:googleClient.clientSecret}}),{mode:0o600});
+for(const name of ['electron','dist'])fs.cpSync(name,path.join(appDir,name),{recursive:true,filter:file=>path.basename(file)!=='google-oauth-client.json'});
 if(raindropClient)fs.writeFileSync(path.join(appDir,'electron/raindrop-oauth-client.json'),JSON.stringify(raindropClient),{mode:0o600});
 const sqlRoot=path.dirname(path.dirname(require.resolve('sql.js')));
 fs.cpSync(sqlRoot,path.join(appDir,'node_modules/sql.js'),{recursive:true});

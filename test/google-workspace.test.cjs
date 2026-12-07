@@ -74,3 +74,32 @@ test('publisher client loader supports a packaged file or explicit build path wi
 test('a first-time Chat account gets an actionable error without leaking the API response',async t=>{
  const dir=directory(t);const auth=new GoogleAuth(dir,{safeStorage:secure,fetch:async()=>new Response(JSON.stringify({error:{message:'Google Chat is turned off. To use Chat API, turn on Google Chat.'}}),{status:400})});await assert.rejects(auth.json('https://chat.googleapis.com/v1/spaces'),/Google Chatを一度開いて/);
 });
+
+test('enterprise MCP feeds and Gmail details work without Google OAuth',async t=>{
+ const {GoogleMcp}=require('../electron/google-mcp.cjs');
+ const {store}=await fixture(t);
+ let expectedHomePrompt;
+ let failCalendar=false,wrongMailbox=false;
+ const mcp=new GoogleMcp(()=>({async fetchGoogle({prompt,outputSchema}){
+  const account='reader@example.org';
+  if(!outputSchema.properties.items)return {status:'ok',account:wrongMailbox?'other@example.org':account,id:'m1',body:'Mail body',attachments:[]};
+  const gmail=prompt.includes('in:inbox is:unread');
+  assert.equal(prompt.includes(expectedHomePrompt),gmail);
+  if(!gmail){assert.ok(prompt.includes(dayBounds(clock,2).end));if(failCalendar)return {status:'unavailable'};}
+  const item=gmail?{id:'m1',title:'Mail',time:'2026-12-04T01:00:00Z',summary:'Preview',homeAction:'レビューを依頼されています。'}:{id:'e1',title:'Event',time:'2026-12-05',end:'2026-12-06',allDay:true};
+  return {status:'ok',account,items:[item],hasMore:false};
+ },stop(){}}));
+ const feed=new GoogleWorkspace({status:()=>({connected:false,services:[]})},store,{clock,mcp});
+ expectedHomePrompt=feed.setMcpInstructions({gmail:'',calendar:'',home:'レビューを優先'}).prompts.home;
+ assert.match(expectedHomePrompt,/レビューを優先/);
+ assert.deepEqual(feed.state().services,['gmail','calendar']);
+ let state=await feed.refresh();
+ assert.equal(state.feeds.gmail.items[0].homeAction,'レビューを依頼されています。');
+ assert.equal(state.feeds.calendar.items[0].allDay,true);
+ assert.equal((await feed.detail('gmail:m1')).body,'Mail body');
+ assert.equal(feed.mark('gmail:m1','later').feeds.gmail.items[0].localState,'later');
+ failCalendar=true;state=await feed.refresh();
+ assert.ok(state.feeds.calendar.error);
+ assert.equal(state.feeds.gmail.error,null);
+ wrongMailbox=true;await assert.rejects(feed.detail('gmail:m1'),/対象のメール/);
+});

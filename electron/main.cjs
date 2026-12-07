@@ -1,6 +1,4 @@
 'use strict';
-const {loadGoogleClient}=require('./google-client.cjs');
-const {GoogleAuth}=require('./google-auth.cjs');
 const {GoogleWorkspace}=require('./google-workspace.cjs');
 const {RaindropAuth,loadRaindropClient}=require('./raindrop-auth.cjs');
 const {RaindropWorkspace}=require('./raindrop-workspace.cjs');
@@ -35,7 +33,7 @@ app.setName('Maruta TODO');
 const root=app.isPackaged?path.resolve(path.dirname(app.getPath('exe')),'../../..'):path.resolve(__dirname,'..');
 const dataDir=resolveDataDir({isPackaged:app.isPackaged,root,appData:app.getPath('appData'),override:process.env.MICHI_DATA_DIR});
 app.setPath('userData',path.join(dataDir,'electron'));
-let window,store,chat,slack,slackLater,backups,importer,inboxTimer,googleAuth,googleWorkspace,quitting=false;
+let window,store,chat,slack,slackLater,backups,importer,inboxTimer,googleWorkspace,quitting=false;
 const html=path.resolve(__dirname,'../dist/index.html');
 function trusted(event){try{return event.senderFrame===window?.webContents.mainFrame&&fileURLToPath(event.senderFrame.url)===html;}catch{return false;}}
 function handle(name,fn){ipcMain.handle(`michi:${name}`,async(event,...args)=>{if(!trusted(event))throw new Error('許可されていない画面からの操作です。');try{return {ok:true,value:await fn(...args)};}catch(error){return {ok:false,error:String(error.message).slice(0,1000)};}});}
@@ -83,18 +81,19 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
       throw new Error('Petsの表示状態を確認できませんでした。');
     });
     handle('openExternal',value=>{const url=safeLink(value);if(!url)throw new Error('リンクを開けません。');return shell.openExternal(url);});
-    let sharedGoogleClient=null,googleClientError='';
-    try{sharedGoogleClient=loadGoogleClient();}catch(error){googleClientError=error.message;}
-    googleAuth=new GoogleAuth(dataDir,{safeStorage,client:sharedGoogleClient,openExternal:url=>shell.openExternal(url)});
-    if(googleClientError)googleAuth.loadError=googleClientError;
-    googleWorkspace=new GoogleWorkspace(googleAuth,store);
+    const {GoogleMcp}=require('./google-mcp.cjs');
+    const mcp=new GoogleMcp(()=>new CodexClient({cwd:store.settings().googleMcpFolder||cwd,executable:store.settings().codexPath||discoverCodex(),mcpMode:true}));
+    googleWorkspace=new GoogleWorkspace(null,store,{mcp});
     handle('googleState',()=>googleWorkspace.state());
-    handle('googleConnect',async services=>{await googleAuth.connect(services);googleWorkspace.reset();return googleWorkspace.refresh();});
-    handle('googleCancelConnect',()=>{googleAuth.cancel();return true;});
-    handle('googleDisconnect',async()=>{googleWorkspace.reset();await googleAuth.disconnect();return googleWorkspace.state();});
+    handle('googleMcpSetInstructions',input=>googleWorkspace.setMcpInstructions(input));
+    handle('googleMcpChooseFolder',async()=>{
+      const result=await dialog.showOpenDialog(window,{title:'社内MCPを利用するCodexの作業フォルダ',properties:['openDirectory']});
+      if(result.canceled)return googleWorkspace.state();
+      store.setSettings({googleMcpFolder:result.filePaths[0]});
+      googleWorkspace.reset();
+      return googleWorkspace.refresh();
+    });
     handle('googleRefresh',()=>googleWorkspace.refresh());
-    handle('googleSpaces',more=>googleWorkspace.listSpaces(Boolean(more)));
-    handle('googleSetSpaces',names=>googleWorkspace.setSpaces(names));
     handle('googleDetail',key=>googleWorkspace.detail(key));
     handle('googleMark',(key,value)=>googleWorkspace.mark(key,value));
     handle('googleImportTask',input=>googleWorkspace.importTask(input));
@@ -272,5 +271,5 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     backups.start();slackLater.start();powerMonitor.on('resume',()=>backups.tick());app.on('activate',()=>{if(BrowserWindow.getAllWindows().length===0)createWindow();});
   }).catch(error=>{dialog.showErrorBox('Maruta TODOを起動できませんでした',error.message);app.quit();});
   app.on('window-all-closed',()=>app.quit());
-  app.on('before-quit',()=>{if(!quitting){quitting=true;clearInterval(inboxTimer);backups?.stop();slackLater?.stop();googleAuth?.cancel();chat?.stop();slack?.stop();}});
+  app.on('before-quit',()=>{if(!quitting){quitting=true;clearInterval(inboxTimer);backups?.stop();slackLater?.stop();chat?.stop();slack?.stop();}});
 }

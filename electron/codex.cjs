@@ -123,13 +123,17 @@ class CodexClient {
   }
   async fetchSlack({prompt,developerInstructions,outputSchema,model}) {
     if(!this.slackFetch)throw new Error('Slack取得専用の接続が必要です。');
-    return this.runSlackTurn({prompt,developerInstructions,outputSchema,model});
+    return this.runStructuredTurn({prompt,developerInstructions,outputSchema,model});
+  }
+  async fetchGoogle(request) {
+    if(!this.mcpMode||this.slackFetch)throw new Error('Google取得用のMCP接続が必要です。');
+    return this.runStructuredTurn(request);
   }
   async formatSlack({prompt,developerInstructions,outputSchema,model}) {
     if(this.mcpMode)throw new Error('Slack整形には通常のCodex接続が必要です。');
-    return this.runSlackTurn({prompt,developerInstructions,outputSchema,model});
+    return this.runStructuredTurn({prompt,developerInstructions,outputSchema,model});
   }
-  async runSlackTurn({prompt,developerInstructions,outputSchema,model}) {
+  async runStructuredTurn({prompt,developerInstructions,outputSchema,model}) {
     await this.start();
     const {thread}=await this.request('thread/start',{
       cwd:this.cwd,ephemeral:true,approvalPolicy:'never',sandbox:'read-only',

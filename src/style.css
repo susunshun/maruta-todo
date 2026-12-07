@@ -619,3 +619,16 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .pets-switch::after{content:'';width:12px;height:12px;border-radius:50%;background:white}
 .pets-setting[aria-checked=true] .pets-switch{background:#557da4;justify-content:flex-end}
 .pets-management+.sidebar-management{margin-top:0;padding-top:0}
+
+.google-prompt-preview details{padding:8px 0;border-bottom:1px solid var(--field-edge)}
+.google-prompt-preview summary{cursor:pointer}
+.google-prompt-preview details p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
+
+.gmail-action-section{margin:12px 0 18px}
+.gmail-action-section details{font-size:12px;color:var(--muted)}
+.gmail-action-section details p{white-space:pre-wrap}
+.gmail-action-row{width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;padding:9px 4px;text-align:left;border:0;border-bottom:1px solid var(--line);background:transparent;color:inherit;cursor:pointer}
+.gmail-action-row strong,.gmail-action-row small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.gmail-action-row small{max-width:15ch}
+.gmail-action-row span{grid-column:1/-1;font-size:12px}
+.gmail-action-row:hover{background:#eef3fa}
