@@ -1,29 +1,31 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {HomePages}=require('../electron/home-pages.cjs');
-function setup(read,respond){
- const data={},calls=[];
+const skill={name:'internal-news',path:'/fixture/SKILL.md',pluginId:null};
+function setup(data={}){
+ const calls=[];
  const store={settings:()=>data,setSettings:patch=>Object.assign(data,patch)};
- const create=useMcp=>({formatSlack:run,fetchGoogle:run,stop(){}});
- function run(request){calls.push(request);return respond(request);}
- const pages=new HomePages(store,create,read);
- const add=()=>pages.save({name:'社内ポータル',url:'https://portal.example.org',instruction:'今週の締切'})[0];
- return {pages,add,calls,store};
+ const client={listSkills:async()=>[skill],runStructuredTurn:async request=>{
+  calls.push(request);return {status:'ok',items:[{field0:'申請',field1:'金曜日までに申請してください。',field2:'金曜日'}]};
+ },stop(){}};
+ return {pages:new HomePages(store,()=>client),client,calls};
 }
-test('checks the configured page, caches matches and keeps the last successful result after a failure',async()=>{
- let fail=false;
- const {pages,add,calls}=setup(async()=>({text:'申請締切 金曜日'}),async()=>{if(fail)throw Error('offline');return {status:'ok',items:['金曜日に申請']};});
- const page=add();assert.equal((await pages.check(page.id)).items[0],'金曜日に申請');
- assert.equal(JSON.parse(calls[0].prompt).instruction,page.instruction);
+test('skill list uses selected skill, specified columns, AI summary and custom instructions',async()=>{
+ const {pages,calls,client}=setup();
+ const [page]=await pages.save({skill,format:'期限',instruction:'今週のみ'});
+ const result=await pages.check(page.id);
+ assert.deepEqual(result.items,[{title:'申請',summary:'金曜日までに申請してください。',details:[{label:'期限',value:'金曜日'}]}]);
+ assert.deepEqual(calls[0].skill,skill);assert.equal(JSON.parse(calls[0].prompt).instruction,'今週のみ');
  await pages.check(page.id);assert.equal(calls.length,1);
- fail=true;const state=await pages.check(page.id,true);assert.match(state.error,/offline/);assert.ok(state.updatedAt);assert.equal(state.items.length,1);
+ client.runStructuredTurn=async()=>({status:'unavailable',items:[]});
+ const failed=await pages.check(page.id,true);assert.ok(failed.error);assert.deepEqual(failed.items,result.items);
+ client.runStructuredTurn=async()=>({status:'ok',items:[]});assert.deepEqual((await pages.check(page.id,true)).items,[]);
 });
-test('checks restricted pages with MCP, distinguishes empty and unavailable and resets results on edit',async()=>{
- let status='ok';
- const {pages,add,calls}=setup(async()=>{throw Error('private')},async()=>({status,items:[]}));
- const page=add();assert.equal((await pages.check(page.id)).error,null);assert.match(calls[0].developerInstructions,/MCP/);
- pages.save({...page,instruction:'別の条件'});status='unavailable';
- const state=await pages.check(page.id);assert.ok(state.error);assert.equal(state.updatedAt,null);
- assert.deepEqual(pages.remove(page.id),[]);await assert.rejects(pages.check(page.id));
- assert.throws(()=>pages.save({url:'file:///tmp/test',instruction:'test'}));
+test('legacy registration awaits a selected skill and survives until edited',async()=>{
+ const old={id:'old',name:'Portal',url:'https://portal.example.org',instruction:'今週',revision:'r1'};
+ const {pages,calls}=setup({homePages:[old]});
+ assert.deepEqual(pages.pages(),[old]);assert.ok((await pages.check(old.id)).error);assert.equal(calls.length,0);
+ await assert.rejects(pages.save({...old,skill:{path:'/not-registered'}}));
+ const [updated]=await pages.save({...old,skill});assert.equal(updated.id,old.id);assert.equal(updated.format,'タイトル\nAI要約');
+ assert.deepEqual(pages.remove(old.id),[]);
 });

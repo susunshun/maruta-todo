@@ -22,17 +22,17 @@ function discoverCodex() {
   return candidates.find(file=>{try{fs.accessSync(file,fs.constants.X_OK);return true;}catch{return false;}})??'';
 }
 class CodexClient {
-  constructor({executable,cwd,argsPrefix=[],mcpMode=false,slackFetch=false,defaultModel,env,trace=()=>{},environmentResolver=resolveCodexEnvironment}={}) {this.defaultModel=defaultModel;this.trace=trace;this.env=env;this.environmentResolver=environmentResolver;this.slackFetch=slackFetch;this.mcpMode=mcpMode||slackFetch;this.executable=executable;this.cwd=cwd;this.argsPrefix=argsPrefix;this.nextId=1;this.pending=new Map();this.active=null;this.proc=null;this.starting=null;this.loadedThreads=new Set();}
+  constructor({executable,cwd,argsPrefix=[],mcpMode=false,slackFetch=false,skillFetch=false,defaultModel,env,trace=()=>{},environmentResolver=resolveCodexEnvironment}={}) {this.defaultModel=defaultModel;this.trace=trace;this.env=env;this.environmentResolver=environmentResolver;this.slackFetch=slackFetch;this.shellEnabled=slackFetch||skillFetch;this.mcpMode=mcpMode||slackFetch;this.executable=executable;this.cwd=cwd;this.argsPrefix=argsPrefix;this.nextId=1;this.pending=new Map();this.active=null;this.proc=null;this.starting=null;this.loadedThreads=new Set();}
   async start() {
     if(this.starting)return this.starting;if(this.proc)return;
     this.starting=this.boot();try{await this.starting;}finally{this.starting=null;}
   }
   async boot() {
     if(!path.isAbsolute(this.executable??'')||!fs.existsSync(this.executable))throw new Error('設定からCodex CLIの実行ファイルを選択してください。');
-    const args=[...this.argsPrefix,'app-server','--listen','stdio://','-c',this.slackFetch?'features.shell_tool=true':'features.shell_tool=false','-c','web_search="disabled"',...(!this.mcpMode?['-c','mcp_servers={}']:[])];
+    const args=[...this.argsPrefix,'app-server','--listen','stdio://','-c',this.shellEnabled?'features.shell_tool=true':'features.shell_tool=false','-c','web_search="disabled"',...(!this.mcpMode?['-c','mcp_servers={}']:[])];
     const resolved=this.env?{env:this.env,source:'explicit'}:await this.environmentResolver();
     this.runtimeEnv={...resolved.env,PATH:[resolved.env.PATH,path.join(os.homedir(),'.local/bin'),'/opt/homebrew/bin','/usr/local/bin','/usr/bin','/bin'].filter(Boolean).join(path.delimiter)};this.environmentSource=resolved.source;
-    this.trace('codex.spawn', { source: resolved.source, shellEnabled: this.slackFetch, mcpEnabled: this.mcpMode });
+    this.trace('codex.spawn', { source: resolved.source, shellEnabled: this.shellEnabled, mcpEnabled: this.mcpMode });
     const proc=spawn(this.executable,args,{cwd:this.cwd,stdio:['pipe','pipe','pipe'],shell:false,env:this.runtimeEnv});
     this.proc=proc;let buffer='';
     proc.stdout.setEncoding('utf8');proc.stderr.setEncoding('utf8');
@@ -148,16 +148,23 @@ class CodexClient {
     if(this.mcpMode)throw new Error('Slack整形には通常のCodex接続が必要です。');
     return this.runStructuredTurn({prompt,developerInstructions,outputSchema,model});
   }
-  async runStructuredTurn({prompt,developerInstructions,outputSchema,model=this.defaultModel}) {
+  async listSkills(){
+    await this.start();
+    const result=await this.request('skills/list',{cwds:[this.cwd]});
+    const catalog=result.data.find(entry=>entry.cwd===this.cwd)??result.data[0];
+    if(!Array.isArray(catalog?.skills))throw new Error('Codexのスキル一覧を取得できませんでした。');
+    return catalog.skills.filter(skill=>skill.enabled&&skill.path).map(({name,path,pluginId})=>({name,path,pluginId}));
+  }
+  async runStructuredTurn({prompt,developerInstructions,outputSchema,model=this.defaultModel,skill}) {
     await this.start();
     const {thread}=await this.request('thread/start',{
       cwd:this.cwd,ephemeral:true,approvalPolicy:'never',sandbox:'read-only',
       developerInstructions,...(model?{model}:{}),
-      config:{'features.shell_tool':this.slackFetch,web_search:'disabled',...(!this.mcpMode?{mcp_servers:{}}:{})}
+      config:{'features.shell_tool':this.shellEnabled,web_search:'disabled',...(!this.mcpMode?{mcp_servers:{}}:{})}
     });
-    return this.runTurn({threadId:thread.id,prompt,outputSchema,onEvent:()=>{}});
+    return this.runTurn({threadId:thread.id,prompt,outputSchema,skill,onEvent:()=>{}});
   }
-  async runTurn({threadId,prompt,onEvent,signal,outputSchema}) {
+  async runTurn({threadId,prompt,onEvent,signal,outputSchema,skill}) {
     if(signal?.aborted)throw new Error('相談を中断しました。');
     if(this.active)throw new Error('他の相談を実行中です。');
     let resolve,reject;const done=new Promise((a,b)=>{resolve=a;reject=b;});
@@ -168,7 +175,7 @@ class CodexClient {
     const timeout=setTimeout(()=>this.stop(Object.assign(new Error('相談がタイムアウトしました。接続を確認して再試行してください。'),{code:'CODEX_TURN_TIMEOUT'})),180000);
     // 完了待ちのrejectに即座にハンドラを付け、起動中の切断でも未処理拒否にしない。
     const result=done.finally(()=>{clearTimeout(timeout);signal?.removeEventListener('abort',abort);});result.catch(()=>{});
-    try{const response=await this.request('turn/start',{threadId,input:[{type:'text',text:prompt}],outputSchema});active.turnId=response.turn.id;if(active.cancelled)abort();}
+    try{const response=await this.request('turn/start',{threadId,input:[{type:'text',text:prompt},...(skill?[{type:'skill',name:skill.name,path:skill.path}]:[])],outputSchema});active.turnId=response.turn.id;if(active.cancelled)abort();}
     catch(error){if(this.active===active){this.active=null;reject(error);}}
     return result;
   }

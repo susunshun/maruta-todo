@@ -82,10 +82,11 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     });
     handle('openExternal',value=>{const url=safeLink(value);if(!url)throw new Error('リンクを開けません。');return shell.openExternal(url);});
     const {GoogleMcp}=require('./google-mcp.cjs');
-    const createWorkspaceClient=mcpMode=>new CodexClient({cwd:store.settings().googleMcpFolder||cwd,executable:store.settings().codexPath||discoverCodex(),mcpMode,defaultModel:store.settings().model||undefined});
+    const createWorkspaceClient=(mcpMode,skillFetch=false)=>new CodexClient({cwd:store.settings().googleMcpFolder||cwd,executable:store.settings().codexPath||discoverCodex(),mcpMode,skillFetch,defaultModel:store.settings().model||undefined});
     const mcp=new GoogleMcp(()=>createWorkspaceClient(true));
     const {HomePages}=require('./home-pages.cjs');
-    const homePages=new HomePages(store,createWorkspaceClient);
+    const homePages=new HomePages(store,()=>createWorkspaceClient(true,true));
+    handle('homeSkills',()=>homePages.skills());
     handle('homePages',()=>homePages.pages());
     handle('homePageSave',input=>homePages.save(input));
     handle('homePageRemove',id=>homePages.remove(id));
