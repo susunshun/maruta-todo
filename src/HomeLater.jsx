@@ -2,11 +2,18 @@ import React from 'react';
 import {SlackIcon} from './SlackPanel.jsx';
 import {useEscapeClose} from './use-escape.jsx';
 const api=window.michi;
-export function HomeLater({feed,Icon,onSource,onTask,onImported,onSettings,onReload,onMore}){
+export function SlackPostLink({item,onError}){
+ if(!item.permalink)return null;
+ return <a className="slack-post-link" href={item.permalink} aria-label={item.title+'の元投稿をSlackで開く'} onClick={e=>{
+  e.preventDefault();
+  api.slackOpenMessage(item.key).catch(onError);
+ }}>Slack ↗</a>;
+}
+export function HomeLater({feed,Icon,onSource,onTask,onImported,onSettings,onReload,onMore,onError}){
  return <section className="home-later" aria-label="Slack Laterの保存した投稿"><div className="google-feed-heading"><h2><SlackIcon size={17}/> Slack Later <span>{feed?.items.length??0}</span></h2><div><button disabled={feed?.busy} onClick={onReload}><Icon name="back" size={12}/>{feed?.busy?'取得中…':'更新'}</button><button onClick={onSettings}><Icon name="settings" size={12}/>接続設定</button></div></div>
  <p className="google-read-note">{!feed?'読み込み中…':feed.sample?'サンプルデータ · Slack設定からLaterを接続できます。':`保存した投稿${feed.updatedAt?' · 取得 '+new Date(feed.updatedAt).toLocaleString('ja-JP'):''}`}{feed?.enabled?' · 自動更新中':''}</p>
  {feed?.error&&<p className="google-error" role="alert">{feed.error}</p>}
- {feed?.items.map(item=><article className="google-feed-item home-later-row" key={item.key}><div className="google-item-actions">{item.imported?<button className="google-row-action linked" title={item.imported.archived?'タスクはアーカイブ済み':'作成したタスクを見る'} aria-label={item.imported.archived?'タスクはアーカイブ済み':'作成したタスクを見る'} disabled={item.imported.archived} onClick={()=>onImported(item.imported)}><Icon name="check" size={13}/></button>:<button className="google-row-action" title="タスクに追加" aria-label="タスクに追加" onClick={()=>onTask(item,false,feed.sample)}><Icon name="plus" size={14}/></button>}<button className="google-row-action" title="投稿を確認" aria-label="投稿を確認" onClick={()=>onSource(item)}><Icon name="chat" size={13}/></button>{!item.imported&&<button className="google-row-action" title="AIに相談" aria-label="この投稿についてAIに相談" onClick={()=>onTask(item,true,feed.sample)}><Icon name="spark" size={13}/></button>}</div><button className="google-row-content" onClick={()=>onSource(item)}><span className="google-row-sender" title={item.channelName||'Later'}>{item.channelName?'# '+item.channelName:'Later'}</span><span className="google-row-message"><strong>{item.title}</strong><span className="google-row-preview">— {item.body?.replace(item.title,'').trim()}</span></span><time>{item.ts?new Date(Number(item.ts)*1000).toLocaleDateString('ja-JP',{month:'numeric',day:'numeric'}):''}</time></button></article>)}
+ {feed?.items.map(item=><article className="google-feed-item home-later-row" key={item.key}><div className="google-item-actions">{item.imported?<button className="google-row-action linked" title={item.imported.archived?'タスクはアーカイブ済み':'作成したタスクを見る'} aria-label={item.imported.archived?'タスクはアーカイブ済み':'作成したタスクを見る'} disabled={item.imported.archived} onClick={()=>onImported(item.imported)}><Icon name="check" size={13}/></button>:<button className="google-row-action" title="タスクに追加" aria-label="タスクに追加" onClick={()=>onTask(item,false,feed.sample)}><Icon name="plus" size={14}/></button>}</div><button className="google-row-content" onClick={()=>onSource(item)}><span className="google-row-sender" title={item.channelName||'Later'}>{item.channelName?'# '+item.channelName:'Later'}</span><span className="google-row-message"><strong>{item.title}</strong><span className="google-row-preview">— {item.body?.replace(item.title,'').trim()}</span></span><time>{item.ts?new Date(Number(item.ts)*1000).toLocaleDateString('ja-JP',{month:'numeric',day:'numeric'}):''}</time></button><SlackPostLink item={item} onError={onError}/></article>)}
  {feed&&!feed.items.length&&<div className="google-empty"><Icon name="leaf" size={28}/><p>保存した投稿はありません。</p></div>}
  {feed?.hasMore&&<button className="text-btn home-later-more" disabled={feed.busy} onClick={onMore}>続きを取得</button>}
  </section>;

@@ -82,7 +82,14 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     });
     handle('openExternal',value=>{const url=safeLink(value);if(!url)throw new Error('リンクを開けません。');return shell.openExternal(url);});
     const {GoogleMcp}=require('./google-mcp.cjs');
-    const mcp=new GoogleMcp(()=>new CodexClient({cwd:store.settings().googleMcpFolder||cwd,executable:store.settings().codexPath||discoverCodex(),mcpMode:true}));
+    const createWorkspaceClient=mcpMode=>new CodexClient({cwd:store.settings().googleMcpFolder||cwd,executable:store.settings().codexPath||discoverCodex(),mcpMode,defaultModel:store.settings().model||undefined});
+    const mcp=new GoogleMcp(()=>createWorkspaceClient(true));
+    const {HomePages}=require('./home-pages.cjs');
+    const homePages=new HomePages(store,createWorkspaceClient);
+    handle('homePages',()=>homePages.pages());
+    handle('homePageSave',input=>homePages.save(input));
+    handle('homePageRemove',id=>homePages.remove(id));
+    handle('homePageCheck',(id,force)=>homePages.check(id,force===true));
     googleWorkspace=new GoogleWorkspace(null,store,{mcp});
     handle('googleState',()=>googleWorkspace.state());
     handle('googleMcpSetInstructions',input=>googleWorkspace.setMcpInstructions(input));
@@ -244,6 +251,10 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     handle('applyProposal',(id,indices)=>store.applyProposal(id,indices));
     handle('dismissProposal',id=>store.dismissProposal(id));
     handle('undo',id=>{const result=store.undo(id);slackLater.publish();return result;});
+    handle('codexModels',async()=>{
+      const client=new CodexClient({cwd,executable:store.settings().codexPath||discoverCodex()});
+      try{return await client.listModels();}finally{client.stop();}
+    });
     handle('checkCodex',()=>chat.check());
     handle('resetConversation',(projectId,taskId=null)=>{if(chat.active)throw new Error('相談が終わってから会話を再接続してください。');return store.resetThread(projectId,store.settings().mode??'demo',taskId);});
     handle('saveSettings',data=>{if(chat.active)throw new Error('相談が終わってから設定を変更してください。');if(!data||!['demo','codex'].includes(data.mode))throw new Error('モードが不正です。');const model=text(data.model??'','モデル',120,true);chat.client?.stop();chat.client=null;if(data.mode!=='codex'){articleSummaries.cancel();readingSummaries.cancel();}return store.setSettings({mode:data.mode,model});});

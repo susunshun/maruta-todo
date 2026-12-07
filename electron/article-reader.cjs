@@ -51,7 +51,7 @@ function articleText(html){
  }
  return htmlText(content).replace(/[\t ]+/g,' ').replace(/\n\s*\n\s*\n/g,'\n\n').trim();
 }
-async function readPublicArticle(value,{signal,lookup=dns.lookup,request=requestPublic}={}){
+async function readPublicArticle(value,{signal,lookup=dns.lookup,request=requestPublic,wholePage=false}={}){
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
  const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)controller.abort();
  try{
@@ -59,9 +59,9 @@ async function readPublicArticle(value,{signal,lookup=dns.lookup,request=request
   for(let redirects=0;redirects<=4;redirects++){
    const target=await resolvePublic(current,{lookup,signal:controller.signal});const result=await request(target,controller.signal);
    if(result.redirect){current=new URL(result.redirect,target.url).href;continue;}
-   const body=result.type?.startsWith('text/plain')?result.content.trim():articleText(result.content);
+   const body=result.type?.startsWith('text/plain')?result.content.trim():wholePage?htmlText(result.content.replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi,'')):articleText(result.content);
    const title=/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(result.content)?.[1]??'';
-   if(body.length<250||body.length<2000&&/just a moment|access denied|sign in|ログイン|attention required|verify.*human/i.test(title))throw new Error('記事の本文を読み取れませんでした。');
+   if((wholePage?!body:body.length<250)||body.length<2000&&/just a moment|access denied|sign in|ログイン|attention required|verify.*human/i.test(title))throw new Error('記事の本文を読み取れませんでした。');
    return {text:body.slice(0,MAX_TEXT),partial:body.length>MAX_TEXT||result.content.length>200000,url:target.url.href};
   }
   throw new Error('記事の転送回数が上限を超えました。');

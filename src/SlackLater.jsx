@@ -1,4 +1,5 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {SlackPostLink} from './HomeLater.jsx';
 import {SlackIcon} from './SlackPanel.jsx';
 
 const api=window.michi;
@@ -64,9 +65,8 @@ export default function SlackLater({visible,Icon,onClose,onOpen,onTask}){
      return <li key={item.key}>
       <h4>{item.title}</h4>
       {preview&&<p className="slack-later-preview">{preview}</p>}
-      {item.permalink&&<button type="button" className="slack-later-more" onClick={()=>api.slackOpenMessage(item.key).catch(e=>setError(e.message))}>Slackで開く ↗</button>}
+      <SlackPostLink item={item} onError={e=>setError(e.message)}/>
       {item.imported?<span className="slack-later-imported"><Icon name="check" size={14}/>取り込み済み</span>:<div className="slack-later-item-actions">
-       <button type="button" className="btn small soft" disabled={disabled} aria-label={`「${item.title}」についてAIに相談`} onClick={()=>onTask(item,true,feed.sample)}><Icon name="spark" size={14}/>AIに相談</button>
        <button type="button" className="btn small primary" disabled={disabled} aria-label={`「${item.title}」をタスクに追加`} onClick={()=>onTask(item,false,feed.sample)}><Icon name="plus" size={14}/>追加</button>
       </div>}
      </li>;

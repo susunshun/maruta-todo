@@ -22,7 +22,7 @@ function discoverCodex() {
   return candidates.find(file=>{try{fs.accessSync(file,fs.constants.X_OK);return true;}catch{return false;}})??'';
 }
 class CodexClient {
-  constructor({executable,cwd,argsPrefix=[],mcpMode=false,slackFetch=false,env,trace=()=>{},environmentResolver=resolveCodexEnvironment}={}) {this.trace=trace;this.env=env;this.environmentResolver=environmentResolver;this.slackFetch=slackFetch;this.mcpMode=mcpMode||slackFetch;this.executable=executable;this.cwd=cwd;this.argsPrefix=argsPrefix;this.nextId=1;this.pending=new Map();this.active=null;this.proc=null;this.starting=null;this.loadedThreads=new Set();}
+  constructor({executable,cwd,argsPrefix=[],mcpMode=false,slackFetch=false,defaultModel,env,trace=()=>{},environmentResolver=resolveCodexEnvironment}={}) {this.defaultModel=defaultModel;this.trace=trace;this.env=env;this.environmentResolver=environmentResolver;this.slackFetch=slackFetch;this.mcpMode=mcpMode||slackFetch;this.executable=executable;this.cwd=cwd;this.argsPrefix=argsPrefix;this.nextId=1;this.pending=new Map();this.active=null;this.proc=null;this.starting=null;this.loadedThreads=new Set();}
   async start() {
     if(this.starting)return this.starting;if(this.proc)return;
     this.starting=this.boot();try{await this.starting;}finally{this.starting=null;}
@@ -112,6 +112,21 @@ class CodexClient {
       this.active=null;
     }
   }
+  async listModels() {
+    await this.start();
+    const models=new Map(),seen=new Set();
+    let cursor=null;
+    do {
+      const page=await this.request('model/list',{limit:100,...(cursor?{cursor}:{})});
+      for(const entry of page.data){
+        if(!entry.hidden&&entry.model)models.set(entry.model,{id:entry.model,label:entry.displayName||entry.model});
+      }
+      cursor=page.nextCursor;
+      if(cursor&&seen.has(cursor))throw new Error('モデル一覧の続きを取得できませんでした。');
+      seen.add(cursor);
+    }while(cursor);
+    return [...models.values()];
+  }
   async check() {await this.start();const result=await this.request('account/read',{refreshToken:false});const version=await exec(this.executable,[...this.argsPrefix,'--version'],{timeout:10000,maxBuffer:10000,env:this.runtimeEnv});const status=authStatus(result);return {version:version.stdout.trim(),...status,accountType:result.account?.type??null,environmentSource:this.environmentSource,...(this.environmentSource==='fallback'?{message:status.message+' ログインシェルの環境を取得できませんでした。必要な環境変数がある場合はターミナルからアプリを起動してください。'}:{})};}
   async run({threadId,model,prompt,onThread,onEvent,signal,statusIds}) {
     if(this.mcpMode)throw new Error('MCP接続ではAI推論を実行しません。');
@@ -133,7 +148,7 @@ class CodexClient {
     if(this.mcpMode)throw new Error('Slack整形には通常のCodex接続が必要です。');
     return this.runStructuredTurn({prompt,developerInstructions,outputSchema,model});
   }
-  async runStructuredTurn({prompt,developerInstructions,outputSchema,model}) {
+  async runStructuredTurn({prompt,developerInstructions,outputSchema,model=this.defaultModel}) {
     await this.start();
     const {thread}=await this.request('thread/start',{
       cwd:this.cwd,ephemeral:true,approvalPolicy:'never',sandbox:'read-only',
