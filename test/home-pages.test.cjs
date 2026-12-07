@@ -56,3 +56,13 @@ test('diagnostic log records the failure stage and reported category with return
  await pages.check(page.id,true);assert.match(make().diagnosticLog(page.id),/broken-json-fixture/);
  pages.remove(page.id);assert.equal(fs.readdirSync(dir).length,0);
 });
+
+test('an unresolved tool permission error cannot replace earlier entries with an empty success',async()=>{
+ const {pages,client}=setup(),[page]=await pages.save({skill,format:'期限'});
+ const previous=await pages.check(page.id);
+ client.lastPermissionCode='EPERM';
+ client.runStructuredTurn=async()=>({status:'ok',failureKind:null,items:[]});
+ const failed=await pages.check(page.id,true);
+ assert.match(failed.error,/権限/);assert.deepEqual(failed.items,previous.items);
+ assert.match(pages.diagnosticLog(page.id),/skill.empty-after-permission-error/);
+});

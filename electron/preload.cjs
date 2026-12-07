@@ -3,7 +3,7 @@ const {contextBridge,ipcRenderer}=require('electron');
 const names=['petsVisible','setPetsVisible','googleState','googleMcpChooseFolder','googleMcpSetInstructions','googleRefresh','googleDetail','googleMark','googleImportTask','openExternal','slackLaterImport','slackOpenMessage','slackLaterSuggest','slackLaterState','slackLaterReload','slackLaterSetEnabled','slackLaterPause','slackLaterSettings','slackLaterMore','slackStatus','slackDiagnosticLog','slackConnect','slackDisconnect','slackList','slackMcpDiscover','slackFetchWithInstructions','slackFetchWithCommand','slackMcpInspect','slackMcpTemplate','slackMcpChooseFolder','state','taskState','saveLanes','addTask','updateTask','moveTask','archiveTask','addProject','send','cancel','applyProposal','dismissProposal','undo','checkCodex','codexModels','resetConversation','saveSettings','chooseCodex','export','backupStatus','backupChooseFolder','backupConfigure','backupNow','importPreview','importConfirm'];
 names.push('orcaLaunch','orcaWorkspaces','orcaSummary','orcaList','orcaLinks','orcaLocate','orcaOpen','orcaLink','orcaUnlink');
 const api={};
-names.push('homeSkills','homePages','homePageSave','homePageRemove','homePageLog','homePageCopyLog','homePageCheck');
+names.push('skillApprovals','skillAnswer','skillCancel','homeSkills','homePages','homePageSave','homePageRemove','homePageLog','homePageCopyLog','homePageCheck');
 names.push('homeSuggestionsState','homeSuggestionsGenerate','homeSuggestionsDismiss','homeSuggestionReview');
 names.push('raindropState','raindropConnect','raindropCancelConnect','raindropDisconnect','raindropRefresh','raindropList','raindropMore','raindropDetail','raindropImportTask','raindropSetAI');
 names.push('raindropSummaryState','raindropSummarize','raindropSummaryCancel');

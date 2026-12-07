@@ -27,6 +27,30 @@ function SkillLog({id,busy}){
  </details>;
 }
 
+function ApprovalRequests({revision}){
+ const [requests,setRequests]=useState([]),[error,setError]=useState('');
+ useEffect(()=>{
+  let active=true,timer;
+  async function read(){
+   try{const value=await api.skillApprovals(revision);if(active)setRequests(value);}
+   catch(e){if(active)setError(e.message);}
+   finally{if(active)timer=setTimeout(read,400);}
+  }
+  void read();
+  return()=>{active=false;clearTimeout(timer);};
+ },[revision]);
+ async function answer(key,allow){
+  try{await api.skillAnswer(revision,key,allow);setRequests(list=>list.filter(r=>r.key!==key));}
+  catch(e){setError(e.message);}
+ }
+ return <>{requests.map(r=><section key={r.key} className="slack-instructions" aria-label="スキル実行の承認">
+  <strong>{r.skill} の承認要求</strong><p>{r.reason}</p>
+  <small>操作内容</small><pre className="slack-diagnostic-log">{r.operation}</pre>
+  <small>アクセス範囲</small><pre className="slack-diagnostic-log">{r.scope}</pre>
+  <div className="action-tools"><button onClick={()=>answer(r.key,true)}>今回許可</button><button onClick={()=>answer(r.key,false)}>拒否</button></div>
+ </section>)}{error&&<p role="alert">{error}</p>}</>;
+}
+
 function PageResult({page,onEdit}){
  const [result,setResult]=useState(null),[busy,setBusy]=useState(true),[refresh,setRefresh]=useState(0);
  useEffect(()=>{
@@ -43,11 +67,13 @@ function PageResult({page,onEdit}){
   void check(refresh>0);
   const timer=setInterval(onVisible,15*60*1000);
   document.addEventListener('visibilitychange',onVisible);
-  return()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
+  return()=>{active=false;if(pending)void api.skillCancel(page.revision).catch(()=>{});clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
  },[page.id,page.skill?.path,refresh]);
  return <article className="portal-result">
   <header><strong>{page.name}</strong>
    <div className="action-tools">{page.skill&&<button disabled={busy} onClick={()=>setRefresh(n=>n+1)}>{busy?'取得中…':'更新'}</button>}<button onClick={()=>onEdit(page)}>編集</button></div></header>
+  {page.skill&&busy&&<button className="text-btn" onClick={()=>api.skillCancel(page.revision).catch(error=>setResult(old=>({...old,error:error.message})))}>取得を中断</button>}
+  {page.skill&&busy&&<ApprovalRequests revision={page.revision}/>}
   {!page.skill&&<p className="google-read-note">編集から取得スキルを選んでください。</p>}
   {result?.error&&<p className="google-error" role="alert">{result.error}</p>}
   {result?.items?.length>0&&<ul>{result.items.map((item,i)=><li key={i}><strong>{item.title}</strong><p>{item.summary}</p>{item.details.map(({label,value})=><div key={label}><small>{label}</small> {value}</div>)}</li>)}</ul>}

@@ -12,6 +12,11 @@ const safeValues = new Set([
   'network','permission','command-not-found','authentication'
 ]);
 
+const skillMetadata={
+  purpose:['skill-fetch'],approvalPolicy:['on-request'],sandbox:['read-only'],
+  code:[...safeCodes,'runtime_access_denied'],operation:['orca.tab.list']
+};
+
 function errorFields(error) {
   const code = error?.code;
   const fields = {};
@@ -23,8 +28,21 @@ function errorFields(error) {
   return fields;
 }
 
+function permissionCode(output) {
+  if(typeof output!=='string')return undefined;
+  try {
+    const data=JSON.parse(output);
+    for(const code of [data?.error?.code,data?.code])
+      if(['runtime_access_denied','EPERM','EACCES'].includes(code))return code;
+  } catch {}
+  if(/\bruntime_access_denied\b/.test(output))return 'runtime_access_denied';
+  if(/\bEPERM\b|operation not permitted/i.test(output))return 'EPERM';
+  if(/\bEACCES\b|permission denied/i.test(output))return 'EACCES';
+}
+
 function commandFailureKind(output) {
   if (typeof output !== 'string') return 'unknown';
+  if(permissionCode(output))return 'permission';
   if (/command not found|not found in PATH/i.test(output)) return 'command-not-found';
   if (/could not resolve host|ENOTFOUND|ECONNREFUSED|network is unreachable|failed to connect/i.test(output)) return 'network';
   if (/permission denied|operation not permitted|read-only file system|sandbox denied/i.test(output)) return 'permission';
@@ -43,8 +61,8 @@ class OperationDiagnostics {
     const id = ++this.nextId;
     const start = Date.now();
     const trace = (step, fields = {}) => {
-      const metadata = Object.entries(fields).filter(([, value]) =>
-        typeof value === 'boolean' || Number.isFinite(value) || safeValues.has(value)
+      const metadata = Object.entries(fields).filter(([key, value]) =>
+        typeof value === 'boolean' || Number.isFinite(value) || safeValues.has(value) || skillMetadata[key]?.includes(value)
       );
       this.lines.push(`${new Date().toISOString()} [${id}] ${operation} ${step}${metadata.length ? ' ' + JSON.stringify(Object.fromEntries(metadata)) : ''}`);
       if (this.lines.length > 250) this.lines.shift();
@@ -68,4 +86,4 @@ class OperationDiagnostics {
   }
 }
 
-module.exports = { OperationDiagnostics, SlackDiagnostics:OperationDiagnostics, errorFields, commandFailureKind };
+module.exports = { OperationDiagnostics, SlackDiagnostics:OperationDiagnostics, errorFields, commandFailureKind, permissionCode };

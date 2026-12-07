@@ -33,7 +33,7 @@ app.setName('Maruta TODO');
 const root=app.isPackaged?path.resolve(path.dirname(app.getPath('exe')),'../../..'):path.resolve(__dirname,'..');
 const dataDir=resolveDataDir({isPackaged:app.isPackaged,root,appData:app.getPath('appData'),override:process.env.MICHI_DATA_DIR});
 app.setPath('userData',path.join(dataDir,'electron'));
-let window,store,chat,slack,slackLater,backups,importer,inboxTimer,googleWorkspace,quitting=false;
+let homePages,window,store,chat,slack,slackLater,backups,importer,inboxTimer,googleWorkspace,quitting=false;
 const html=path.resolve(__dirname,'../dist/index.html');
 function trusted(event){try{return event.senderFrame===window?.webContents.mainFrame&&fileURLToPath(event.senderFrame.url)===html;}catch{return false;}}
 function handle(name,fn){ipcMain.handle(`michi:${name}`,async(event,...args)=>{if(!trusted(event))throw new Error('許可されていない画面からの操作です。');try{return {ok:true,value:await fn(...args)};}catch(error){return {ok:false,error:String(error.message).slice(0,1000)};}});}
@@ -43,6 +43,7 @@ function createWindow(){
   window.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   window.webContents.on('will-navigate',event=>event.preventDefault());
   window.webContents.on('did-start-loading',()=>slackLater?.pause(false));
+  for(const event of ['did-start-loading','render-process-gone','destroyed'])window.webContents.on(event,()=>homePages?.cancelAll());
   window.loadFile(html);
 }
 if(!app.requestSingleInstanceLock()){app.quit();}else{
@@ -85,13 +86,16 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     const createWorkspaceClient=(mcpMode,skillFetch=false)=>new CodexClient({cwd:store.settings().googleMcpFolder||cwd,executable:store.settings().codexPath||discoverCodex(),mcpMode,skillFetch,defaultModel:store.settings().model||undefined});
     const mcp=new GoogleMcp(()=>createWorkspaceClient(true));
     const {HomePages}=require('./home-pages.cjs');
-    const homePages=new HomePages(store,()=>createWorkspaceClient(true,true),{version:app.getVersion(),logDir:path.join(dataDir,'skill-logs')});
+    homePages=new HomePages(store,()=>createWorkspaceClient(true,true),{version:app.getVersion(),logDir:path.join(dataDir,'skill-logs')});
     handle('homeSkills',()=>homePages.skills());
     handle('homePages',()=>homePages.pages());
     handle('homePageSave',input=>homePages.save(input));
     handle('homePageRemove',id=>homePages.remove(id));
     handle('homePageCopyLog',id=>{const value=homePages.diagnosticLog(id);clipboard.writeText(value);return value;});
     handle('homePageLog',id=>homePages.diagnosticLog(id));
+    handle('skillApprovals',revision=>homePages.approvals(revision));
+    handle('skillAnswer',(...args)=>homePages.answer(...args));
+    handle('skillCancel',revision=>homePages.cancel(revision));
     handle('homePageCheck',(id,force)=>homePages.check(id,force===true));
     googleWorkspace=new GoogleWorkspace(null,store,{mcp});
     handle('googleState',()=>googleWorkspace.state());
