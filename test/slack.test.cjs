@@ -40,3 +40,35 @@ test('an edited Slack draft keeps its source and blocks reimport of the same pos
  assert.equal(store.slackCandidates([item])[0].imported.taskId,task.id);
  assert.equal(store.importSlack({...input,draft:undefined}).added,0);
 });
+
+test('Later items that reuse an item_id are independently addable even after a refresh',async t=>{
+ const {store}=await fixture(t);
+ for(const linked of [true,false]){
+  const items=[1,2].map(n=>normalizeMessage({...message(n),item_id:'shared-'+linked,permalink:linked?message(n).permalink:null},identity));
+  const add=selected=>store.importSlack({projectId:'inbox',status:'todo',items:selected});
+  const first=add([items[0]]);
+  assert.equal(store.slackCandidates(items)[1].imported,null);
+  const second=add([items[1],items[0]]);
+  assert.equal(second.added,1);assert.equal(second.skipped,1);
+  assert.deepEqual(store.slackCandidates(items.toReversed()).map(i=>i.imported.taskId),[...second.taskIds,...first.taskIds]);
+ }
+});
+
+test('legacy bare IDs match the original source after a task edit; conflicting saved permalinks are repaired on open',async t=>{
+ const {store,file}=await fixture(t);
+ const add=items=>store.importSlack({projectId:'inbox',status:'todo',items});
+ const nolink=normalizeMessage({...message(),permalink:null,item_id:'old'},identity);
+ const [old]=add([nolink]).taskIds;
+ store.run('UPDATE slack_item_imports SET item_id=? WHERE task_id=?',['old',old]);
+ store.updateTask({id:old,version:store.task(old).version,notes:'編集したメモ'});
+ assert.equal(store.slackImportRecord(nolink).task_id,old);
+ assert.equal(store.slackImportRecord({...nolink,body:'別の投稿'}),null);
+ const [a,b]=[1,2].map(n=>normalizeMessage({...message(n),item_id:'reused'},identity));
+ const [taskId]=add([a]).taskIds;
+ store.run('INSERT INTO slack_imports VALUES(?,?,?,?,?,?)',[b.teamId,b.channelId,b.ts,taskId,b.permalink,new Date().toISOString()]);
+ store.flush();
+ const reopened=await Store.open(file);t.after(()=>reopened.close());
+ assert.equal(reopened.slackImportRecord(a).task_id,taskId);
+ assert.equal(reopened.slackImportRecord(b),null);
+ assert.equal(reopened.importSlack({projectId:'inbox',status:'todo',items:[b]}).added,1);
+});

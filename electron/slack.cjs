@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs');
 const path=require('node:path');
-const {randomUUID}=require('node:crypto');
+const {randomUUID,createHash}=require('node:crypto');
 const PAGE_SIZE=50;
 const ID=/^[A-Z0-9]{2,40}$/;
 function tokenValue(value){if(typeof value!=='string'||value.length>1000||! /^(?:xoxp-|xoxe\.xoxp-)[A-Za-z0-9._-]+$/.test(value.trim()))throw new Error('search:read権限を持つUser OAuth Token（xoxp-…）を入力してください。Bot Tokenは使用できません。');return value.trim();}
@@ -10,6 +10,9 @@ function safePermalink(value){try{const u=new URL(value);if(u.protocol==='https:
 function readable(value){return String(value??'').replace(/<@([A-Z0-9]+)>/g,'@$1').replace(/<#[A-Z0-9]+\|([^>]+)>/g,'#$1').replace(/<!(here|channel|everyone)>/g,'@$1').replace(/<(https?:\/\/[^>|]+)(?:\|([^>]+))?>/g,(_m,url,label)=>label?`${label} (${url})`:url).replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');}
 function safeItemId(value){
  return typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:+/=|-]{0,199}$/.test(value)?value:null;
+}
+function itemBodyReference(itemId,body){
+ return '@later:'+createHash('sha256').update(JSON.stringify([itemId,body])).digest('hex');
 }
 function channelNameOf(row){
  const values=[row?.channel_name,row?.channelName,row?.channel?.name,row?.channel,row?.message?.channel?.name,row?.message?.channel_name,row?.message?.channel];
@@ -26,8 +29,8 @@ function normalizeMessage(match,identity,{allowBodyOnly=false}={}){
   const permalink=safePermalink(match.permalink),itemId=safeItemId(match.item_id);
   if((!permalink&&!itemId&&!allowBodyOnly)||typeof match.text!=='string'||!match.text.trim())return null;
   const messageKey=permalink?sourceKey(identity.teamId,channel,ts):null;
-  const key=itemId?'item:'+itemId:messageKey??'@local:'+randomUUID();
   const body=readable(match.text).slice(0,40000);
+  const key=messageKey??(itemId?itemBodyReference(itemId,body):'@local:'+randomUUID());
   return {
    key,teamId:identity.teamId,channelId:channel,ts,permalink,...(itemId?{itemId}:{}),
    body,title:(body.split('\n').find(s=>s.trim())??'Slackからのタスク').trim().slice(0,300),
@@ -68,4 +71,4 @@ class SlackService{
  import({projectId,status,keys}={}){return this.exclusive(async()=>{if(!this.identity)throw new Error('Slackの一覧を再取得してください。');if(!Array.isArray(keys)||!keys.length||keys.length>100||keys.some(k=>typeof k!=='string'))throw new Error('追加するメッセージを1〜100件選んでください。');const items=[...new Set(keys)].map(key=>{const item=this.cache.get(key);if(!item||item.teamId!==this.identity.teamId)throw new Error('一覧を再取得してメッセージを選び直してください。');return item;});const result=this.store.importSlack({projectId,status,items});return {...result,items:this.store.slackCandidates(items)};});}
  messageLink(key){const item=this.cache.get(key);if(!item)throw new Error('Slackの一覧を再取得してください。');return safePermalink(item.permalink);}
 }
-module.exports={SlackClient,SlackVault,SlackService,sourceKey,safePermalink,safeItemId,channelNameOf,normalizeMessage};
+module.exports={SlackClient,SlackVault,SlackService,sourceKey,safePermalink,safeItemId,itemBodyReference,channelNameOf,normalizeMessage};

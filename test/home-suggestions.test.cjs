@@ -48,7 +48,7 @@ test('unknown references, completed targets, duplicate proposals, and already im
  const lane=x.store.lanes('inbox').find(l=>l.is_done);
  x.store.updateTask({id:x.task.id,version:x.store.task(x.task.id).version,status:lane.id});
  x.setOutput({suggestions:[x.suggestion()]});await assert.rejects(x.service.generate(),/進められない/);
- const record={key:'saved-1',itemId:'saved-1',title:'レビュー',body:'余白の指摘'};
+ const [record]=x.service.later.state().items;
  x.store.importSlack({projectId:'inbox',status:x.store.defaultStatus('inbox'),items:[record]});
  x.setOutput({suggestions:[x.suggestion({kind:'later',targetTaskId:null,taskIds:[]})]});
  await assert.rejects(x.service.generate(),/取り込み済み/);
@@ -81,7 +81,7 @@ test('new Later candidates remain editable drafts and become stale once imported
  const result=await x.service.generate(),draft=x.service.review(result.suggestions[0].id);
  assert.equal(draft.kind,'later');assert.equal(draft.title,'一覧の余白を調整する');
  assert.equal(draft.references[0].key,'saved-1');assert.equal(x.store.tasks('inbox').length,1);
- x.store.importSlack({projectId:'inbox',status:x.store.defaultStatus('inbox'),items:[{itemId:'saved-1',title:'レビュー',body:'余白を調整する'}]});
+ x.store.importSlack({projectId:'inbox',status:x.store.defaultStatus('inbox'),items:x.service.later.state().items});
  assert.equal(x.service.state().stale,true);assert.throws(()=>x.service.review(draft.id),/再提案/);
 });
 test('opted-in Raindrop provides grounded references and is removed on opt-out or account change',async t=>{

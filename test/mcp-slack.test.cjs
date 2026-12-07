@@ -239,3 +239,9 @@ test('body-only command rows are all displayed and individually importable',asyn
  store.undo(imported.changeId);
  assert.equal((await service.import(input)).added,3);
 });
+
+test('reply permalinks identify distinct posts even if the source repeats the parent timestamp',()=>{
+ const rows=[wireItem(1),wireItem(2)].map(row=>({...row,item_id:'shared',ts:wireItem(1).ts}));
+ const {items}=normalizeReply(rows);
+ assert.equal(items[1].ts,wireItem(2).ts);assert.notEqual(items[0].key,items[1].key);
+});

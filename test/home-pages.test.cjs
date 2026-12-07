@@ -76,3 +76,12 @@ test('article links use verified web URLs and keep unlinked entries readable',as
  const result=await pages.check(page.id);
  assert.deepEqual(result.items.map(item=>item.sourceUrl),['https://portal.example/news/1',null,null]);
 });
+
+test('approval preference is stored per list and can be turned off',async()=>{
+ const {pages,calls}=setup();
+ const [first]=await pages.save({skill,format:'期限',autoApprove:true});
+ const [,second]=await pages.save({skill,format:'期限'});
+ await pages.check(first.id);await pages.check(second.id);
+ await pages.save({...first,autoApprove:false});await pages.check(first.id);
+ assert.deepEqual(calls.map(c=>c.autoApprove),[true,false,false]);
+});

@@ -172,12 +172,12 @@ class CodexClient {
     if(!Array.isArray(catalog?.skills))throw new Error('Codexのスキル一覧を取得できませんでした。');
     return catalog.skills.filter(skill=>skill.enabled&&skill.path).map(({name,path,pluginId})=>({name,path,pluginId}));
   }
-  async runStructuredTurn({prompt,developerInstructions,outputSchema,model=this.defaultModel,skill,signal}) {
+  async runStructuredTurn({prompt,developerInstructions,outputSchema,model=this.defaultModel,skill,signal,autoApprove=false}) {
     await this.start();
     signal?.throwIfAborted();
     const interactive=Boolean(this.skillFetch&&skill);
     const approvalPolicy=interactive?'on-request':'never';
-    if(interactive)this.trace('skill.execution',{purpose:'skill-fetch',approvalPolicy,sandbox:'read-only'});
+    if(interactive)this.trace('skill.execution',{purpose:'skill-fetch',approvalPolicy,sandbox:'read-only',autoApprove:autoApprove===true});
     let session;
     try{
       session=await this.request('thread/start',{
@@ -198,9 +198,9 @@ class CodexClient {
       (session.approvalsReviewer&&session.approvalsReviewer!=='user')||(session.sandbox&&session.sandbox.type!=='readOnly'))){
       this.trace('skill.policy.restricted');throw new Error('実行環境の設定では読み取り専用・利用者承認で実行できません。管理設定を確認してください。');
     }
-    return this.runTurn({threadId:session.thread.id,signal,prompt,outputSchema,skill,onEvent:()=>{}});
+    return this.runTurn({threadId:session.thread.id,signal,prompt,outputSchema,skill,autoApprove,onEvent:()=>{}});
   }
-  async runTurn({threadId,prompt,onEvent,signal,outputSchema,skill}) {
+  async runTurn({threadId,prompt,onEvent,signal,outputSchema,skill,autoApprove=false}) {
     if(signal?.aborted)throw new Error('相談を中断しました。');
     if(this.active)throw new Error('他の相談を実行中です。');
     let resolve,reject;const done=new Promise((a,b)=>{resolve=a;reject=b;});
@@ -213,7 +213,7 @@ class CodexClient {
     active.resumeClock=()=>{started=Date.now();timeout=setTimeout(()=>this.stop(Object.assign(new Error('相談がタイムアウトしました。接続を確認して再試行してください。'),{code:'CODEX_TURN_TIMEOUT'})),remaining);};
     active.resumeClock();
     if(this.skillFetch&&skill){
-      active.approvals=new SkillApprovals(this,active);
+      active.approvals=new SkillApprovals(this,active,autoApprove===true);
       active.toolErrors=new Map();active.failedCommands=new Map();
     }
     // 完了待ちのrejectに即座にハンドラを付け、起動中の切断でも未処理拒否にしない。

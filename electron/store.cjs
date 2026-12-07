@@ -5,9 +5,12 @@ const {randomUUID} = require('node:crypto');
 const initSqlJs = require('sql.js');
 const {text, fields, validateProposal} = require('./validation.cjs');
 const {DEFAULT_LANES,normalizeLanes}=require('./lanes.cjs');
-const {sourceKey,safePermalink,safeItemId}=require('./slack.cjs');
+const {sourceKey,safePermalink,safeItemId,itemBodyReference}=require('./slack.cjs');
 const {prepareImport}=require('./import-json.cjs');
 const now = () => new Date().toISOString();
+function slackNotes(body,suffix){
+  return body.length+suffix.length>10000?body.slice(0,10000-suffix.length-30)+'\n（長いため本文を一部省略）'+suffix:body+suffix;
+}
 class Store {
   static async open(file, {seed = true} = {}) {
     const SQL = await initSqlJs({locateFile: name => path.join(path.dirname(require.resolve('sql.js')), name)});
@@ -58,6 +61,7 @@ class Store {
         store.insertTask('inbox', {title:'来週の予定を見直す',estimate_minutes:15});
       }
     }
+    store.repairSlackAliases();
     store.flush(); return store;
   }
   constructor(SQL, file, bytes) {this.SQL=SQL;this.file=file;this.db=new SQL.Database(bytes);this.saved=bytes;}
@@ -99,17 +103,50 @@ class Store {
       return task;
     });
   }
+  originalSlackNotes(taskId) {
+    return this.one(`SELECT json_extract(j.value,'$.notes') AS notes FROM changes c,json_each(c.after_json) j
+      WHERE c.label LIKE 'Slackから%件を追加' AND json_extract(j.value,'$.id')=? LIMIT 1`,[taskId])?.notes;
+  }
+  repairSlackAliases() {
+    // Older imports could append unrelated permalinks to one task on a duplicate item_id.
+    const conflicts=this.all('SELECT task_id FROM slack_imports GROUP BY task_id HAVING COUNT(DISTINCT permalink)>1');
+    for(const {task_id} of conflicts){
+      const original=safePermalink(this.originalSlackNotes(task_id)?.match(/\n\nSlack: (https:\/\/[^\s]+)\nチャンネル:[^]*$/)?.[1]);
+      const links=this.all('SELECT permalink FROM slack_imports WHERE task_id=?',[task_id]);
+      if(!original||!links.some(row=>row.permalink===original))continue;
+      for(const {permalink} of links){
+        if(safePermalink(permalink)&&new URL(permalink).pathname!==new URL(original).pathname)
+          this.run('DELETE FROM slack_imports WHERE task_id=? AND permalink=?',[task_id,permalink]);
+      }
+    }
+  }
   slackItemReference(item) {
-    return item.itemId??(/^@local:[a-f0-9-]{36}$/.test(item.key??'')?item.key:null);
+    if(safeItemId(item.itemId))return itemBodyReference(item.itemId,item.body);
+    return /^@local:[a-f0-9-]{36}$/.test(item.key??'')?item.key:null;
   }
   slackImportRecord(item) {
-    return this.one(`SELECT t.id AS task_id,t.project_id,t.deleted,p.name AS project_name
-      FROM tasks t JOIN projects p ON p.id=t.project_id
-      WHERE t.id=COALESCE(
-        (SELECT task_id FROM slack_item_imports WHERE item_id=?),
-        (SELECT task_id FROM slack_imports WHERE (team_id=? AND channel_id=? AND message_ts=?) OR permalink=? LIMIT 1)
-      )`,[this.slackItemReference(item),item.teamId??null,item.channelId??null,item.ts??null,item.permalink??null]);
+    const select='SELECT t.id AS task_id,t.project_id,t.deleted,p.name AS project_name FROM tasks t JOIN projects p ON p.id=t.project_id';
+    const permalink=safePermalink(item.permalink);
+    if(permalink){
+      const linked=this.one(select+' JOIN slack_imports s ON s.task_id=t.id WHERE s.permalink=?',[permalink]);
+      if(linked)return linked;
+    }
+    const reference=this.slackItemReference(item);
+    if(!reference)return null;
+    // A weaker reference must never override a different Slack permalink.
+    const byReference=select+` JOIN slack_item_imports s ON s.task_id=t.id WHERE s.item_id=?
+      AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM slack_imports l WHERE l.task_id=t.id))`;
+    const found=this.one(byReference,[reference,permalink]);
+    if(found||!item.itemId)return found;
+    // Older releases stored the bare item_id. Confirm the original post via its saved notes.
+    const legacy=this.one(byReference,[item.itemId,permalink]);
+    if(!legacy)return null;
+    const notes=this.originalSlackNotes(legacy.task_id)??this.task(legacy.task_id)?.notes;
+    const marker=notes?.lastIndexOf('\n\nSlack: ');
+    const suffix=marker>=0?notes.slice(marker):'\n\nSlack item_id: '+item.itemId;
+    return notes===slackNotes(item.body.trim(),suffix)?legacy:null;
   }
+
   slackCandidates(items) {
     return items.map(item=>{
       const imported=this.slackImportRecord(item);
@@ -124,8 +161,8 @@ class Store {
     for(const item of items){
       const permalink=safePermalink(item.permalink),itemId=safeItemId(item.itemId);
       if(item.permalink!=null&&!permalink)throw new Error('Slackのリンクが不正です。');
-      const messageKey=permalink?sourceKey(item.teamId,item.channelId,item.ts):null;
-      const key=itemId?'item:'+itemId:messageKey??this.slackItemReference({...item,itemId})??'@local:'+randomUUID();
+      if(permalink)sourceKey(item.teamId,item.channelId,item.ts);
+      const key=permalink??this.slackItemReference({...item,itemId})??'@local:'+randomUUID();
       if(seen.has(key))continue;
       seen.add(key);
       const title=text(draft?.title??item.title,'タスク名',300);
@@ -133,7 +170,7 @@ class Store {
       const reference=permalink?'Slack: '+permalink:itemId?'Slack item_id: '+itemId:'';
       const details=permalink?'\nチャンネル: '+String(item.channelName??item.channelId).slice(0,100)+' / 投稿者: '+String(item.author??'不明').slice(0,100)+'\n投稿日時: '+new Date(Number(item.ts)*1000).toISOString():'';
       const suffix=reference?'\n\n'+reference+details:'';
-      const notes=body.length+suffix.length>10000?body.slice(0,10000-suffix.length-30)+'\n（長いため本文を一部省略）'+suffix:body+suffix;
+      const notes=slackNotes(body,suffix);
       validated.push({...item,key,title,notes,permalink,itemId});
     }
     return this.transaction(()=>{

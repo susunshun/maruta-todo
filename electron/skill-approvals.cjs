@@ -6,7 +6,8 @@ const approvalMethods=new Set([commandMethod,permissionMethod]);
 
 // One instance owns a single turn on a single App Server connection.
 class SkillApprovals {
- constructor(client,active){
+ constructor(client,active,autoApprove=false){
+  this.autoApprove=autoApprove;
   this.client=client;this.active=active;this.requests=new Map();this.seen=new Set();this.sequence=0;this.itemRequests=new Map();
   this.waitBudget=300000;this.waitSince=null;this.timer=null;
  }
@@ -45,6 +46,7 @@ class SkillApprovals {
    if(r.method===permissionMethod&&!p.permissions?.network&&!p.permissions?.fileSystem){
     this.finish(r,false,'unsupported');return;
    }
+   if(this.autoApprove)this.finish(r,true,'auto-allowed');
   }
   if(this.requests.size&&this.waitSince===null){
    this.active.pauseClock();this.waitSince=Date.now();

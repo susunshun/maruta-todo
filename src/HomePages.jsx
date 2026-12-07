@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 const api=window.michi;
-const blank={name:'',skill:null,format:'タイトル\nAI要約',instruction:''};
+const blank={name:'',skill:null,autoApprove:false,format:'タイトル\nAI要約',instruction:''};
 
 function SkillLog({id,busy}){
  const [open,setOpen]=useState(false),[log,setLog]=useState(''),[notice,setNotice]=useState('');
@@ -118,10 +118,15 @@ export default function HomePages(){
   {draft&&<form className="slack-instructions portal-form" onSubmit={e=>{e.preventDefault();void apply();}}>
    <label htmlFor="portal-name">表示名（任意）</label><input id="portal-name" value={draft.name} maxLength={100} placeholder="社内のお知らせ" onChange={e=>setDraft({...draft,name:e.target.value})}/>
    <label htmlFor="portal-skill">取得スキル</label>
-   <select id="portal-skill" required disabled={loading||busy} value={skills.find(s=>s.path===draft.skill?.path)?.path??''} onChange={e=>setDraft({...draft,skill:skills.find(s=>s.path===e.target.value)})}>
+   <select id="portal-skill" required disabled={loading||busy} value={skills.find(s=>s.path===draft.skill?.path)?.path??''} onChange={e=>setDraft({...draft,autoApprove:false,skill:skills.find(s=>s.path===e.target.value)})}>
     <option value="">{loading?'読み込み中…':'スキルを選択'}</option>{skills.map(skill=><option key={skill.path} value={skill.path}>{skill.name} · {skill.pluginId||skill.path}</option>)}
    </select>
    {!loading&&!skills.length&&<button type="button" className="text-btn" onClick={loadSkills}>利用できるスキルを再取得</button>}
+   <label htmlFor="portal-approval">実行時の追加権限</label>
+   <select id="portal-approval" value={draft.autoApprove?'auto':'manual'} onChange={e=>setDraft({...draft,autoApprove:e.target.value==='auto'})}>
+    <option value="manual">毎回確認する</option><option value="auto">自動許可</option>
+   </select>
+   {draft.autoApprove&&<small>自動更新時も、このスキルが要求するコマンド実行とファイル・ネットワークへの追加アクセスを確認なしで許可します。</small>}
    <label htmlFor="portal-format">レスポンス形式（表示項目を1行ずつ指定）</label><textarea id="portal-format" rows={3} maxLength={800} value={draft.format} onChange={e=>setDraft({...draft,format:e.target.value})}/>
    <small>タイトルとAI要約は各項目に表示します。期限や担当者などの項目を追加できます。</small>
    <label htmlFor="portal-instruction">追加指示（任意）</label><textarea id="portal-instruction" rows={3} maxLength={2000} value={draft.instruction} placeholder="今週中に対応が必要なお知らせを優先して" onChange={e=>setDraft({...draft,instruction:e.target.value})}/>

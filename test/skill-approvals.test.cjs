@@ -4,7 +4,7 @@ const {CodexClient}=require('../electron/codex.cjs');
 const {commandFailureKind,permissionCode,OperationDiagnostics}=require('../electron/slack-diagnostics.cjs');
 const skill={name:'fixture',path:'/tmp/fixture/SKILL.md'};
 const cmd='item/commandExecution/requestApproval',perm='item/permissions/requestApproval';
-function fixture(options={skillFetch:true},session={},signal){
+function fixture(options={skillFetch:true},session={},signal,autoApprove=false){
  const c=new CodexClient(options),sent=[],calls=[];let started;
  c.start=async()=>{};
  c.request=async(method,p)=>{
@@ -13,7 +13,7 @@ function fixture(options={skillFetch:true},session={},signal){
   if(method==='turn/start')return new Promise(resolve=>{started=()=>resolve({turn:{id:'U'}});});
  };
  c.send=m=>sent.push(m);
- const done=c.runStructuredTurn({skill,signal,prompt:'read',outputSchema:{}});done.catch(()=>{});
+ const done=c.runStructuredTurn({skill,signal,autoApprove,prompt:'read',outputSchema:{}});done.catch(()=>{});
  const request=(method,id,params={})=>c.receive({method,id,params:{threadId:'T',turnId:'U',itemId:'i',command:'orca tab list',...params}});
  const finish=()=>c.receive({method:'turn/completed',params:{threadId:'T',turn:{id:'U',status:'interrupted'}}});
  return {c,sent,calls,done,request,finish,start:async()=>{started();await tick();}};
@@ -86,5 +86,18 @@ test('an early request resolved before turn/start returns is never displayed',as
  const f=fixture();await tick();f.request(cmd,12);
  f.c.receive({method:'serverRequest/resolved',params:{threadId:'T',requestId:12}});
  await f.start();assert.deepEqual(f.c.active.approvals.views(),[]);assert.deepEqual(f.sent,[]);
+ f.finish();await assert.rejects(f.done);
+});
+
+test('automatic skill approvals reply once, only to supported requests in the current turn',async()=>{
+ const f=fixture({skillFetch:true},{},undefined,true);
+ await tick();f.request(cmd,1,{turnId:'stale'});f.request(cmd,2);await f.start();
+ f.request(cmd,2);f.request(perm,3,{permissions:{network:{enabled:true}}});
+ f.request('item/fileChange/requestApproval',4);
+ assert.deepEqual(f.sent,[
+  {id:1,result:{decision:'decline'}},{id:2,result:{decision:'accept'}},
+  {id:3,result:{permissions:{network:{enabled:true}},scope:'turn'}},{id:4,result:{decision:'decline'}}
+ ]);
+ assert.deepEqual(f.c.active.approvals.views(),[]);
  f.finish();await assert.rejects(f.done);
 });
