@@ -107,7 +107,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
       googleWorkspace.reset();
       return googleWorkspace.refresh();
     });
-    handle('googleRefresh',()=>googleWorkspace.refresh());
+    handle('googleRefresh',service=>googleWorkspace.refresh(service));
     handle('googleDetail',key=>googleWorkspace.detail(key));
     handle('googleMark',(key,value)=>googleWorkspace.mark(key,value));
     handle('googleImportTask',input=>googleWorkspace.importTask(input));

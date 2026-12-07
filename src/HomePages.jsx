@@ -1,8 +1,26 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
+import HomeFeedHeading from './HomeFeedHeading.jsx';
+import {defaultFields,displayFields,failureKinds} from '../electron/skill-list-format.cjs';
 const api=window.michi;
-const blank={name:'',skill:null,autoApprove:false,format:'タイトル\nAI要約',instruction:''};
+const blank={name:'',skill:null,autoApprove:false,format:'',instruction:''};
 
-function SkillLog({id,busy}){
+function ResponseGuide({format=''}){
+ const extras=displayFields(format).slice(defaultFields.length);
+ const row={field0:'経費申請の締切変更',field1:'今月の申請期限が25日に変更されました。',sourceUrl:'https://example.com/news/42'};
+ extras.forEach((label,i)=>{row['field'+(i+2)]=label+'の値';});
+ return <details className="skill-response-guide">
+  <summary>スキルを用意する方へ：取得手順と返却するJSON</summary>
+  <p>スキルには、情報源を開く方法、対象記事の探し方、本文と個別ページのURLを取得する手順を書いてください。ログインが必要な場合は、Codexから閲覧できるアカウントや接続先を用意します。</p>
+  <p>Maruta TODOは選んだスキル、今日の日付、チェック条件、表示項目とJSON SchemaをCodexに渡します。最終応答はそのSchemaに合わせ、記事1件をitemsの1要素にします。</p>
+  <pre aria-label="成功時のJSON例">{JSON.stringify({status:'ok',failureKind:null,items:[row]},null,2)}</pre>
+  <p>field0はタイトル、field1は本文に基づく日本語の要約です。sourceUrlには取得元で確認した記事のURLを入れ、不明ならnullにします。追加項目は入力順にfield2以降に対応し、不明な値は空文字にします。</p>
+  <p>確認できた記事が0件なら、statusはok、failureKindはnull、itemsは空配列です。取得自体に失敗した場合は次の形式で原因を返します。</p>
+  <pre aria-label="取得失敗時のJSON例">{JSON.stringify({status:'unavailable',failureKind:'permission',items:[]},null,2)}</pre>
+  <p>failureKindの候補：{failureKinds.join('、')}</p>
+ </details>;
+}
+
+function SkillLog({id}){
  const [open,setOpen]=useState(false),[log,setLog]=useState(''),[notice,setNotice]=useState('');
  useEffect(()=>{
   if(!open)return;
@@ -12,9 +30,8 @@ function SkillLog({id,busy}){
    catch{if(active)setNotice('診断ログを読み取れませんでした。');}
   }
   void read();
-  const timer=busy?setInterval(read,1000):null;
-  return()=>{active=false;clearInterval(timer);};
- },[id,open,busy]);
+  return()=>{active=false;};
+ },[id,open]);
  async function copy(){
   try{const value=await api.homePageCopyLog(id);setLog(value);setNotice('コピーしました。');}
   catch{setNotice('表示されたログを選択してコピーしてください。');}
@@ -51,7 +68,7 @@ function ApprovalRequests({revision}){
  </section>)}{error&&<p role="alert">{error}</p>}</>;
 }
 
-function PageResult({page,onEdit}){
+function PageResult({page,Icon,onSettings}){
  const [linkError,setLinkError]=useState('');
  async function openSource(event,url){
   event.preventDefault();setLinkError('');
@@ -74,28 +91,31 @@ function PageResult({page,onEdit}){
   document.addEventListener('visibilitychange',onVisible);
   return()=>{active=false;if(pending)void api.skillCancel(page.revision).catch(()=>{});clearInterval(timer);document.removeEventListener('visibilitychange',onVisible);};
  },[page.id,page.skill?.path,refresh]);
- return <article className="portal-result">
-  <header><strong>{page.name}</strong>
-   <div className="action-tools">{page.skill&&<button disabled={busy} onClick={()=>setRefresh(n=>n+1)}>{busy?'取得中…':'更新'}</button>}<button onClick={()=>onEdit(page)}>編集</button></div></header>
+ return <section className="portal-result" aria-label={page.name}>
+  <HomeFeedHeading Icon={Icon} updatedAt={result?.updatedAt} busy={page.skill&&busy} disabled={!page.skill} onRefresh={()=>setRefresh(n=>n+1)} onSettings={onSettings}>{page.name} {result?.items&&<span>{result.items.length}</span>}</HomeFeedHeading>
   {page.skill&&busy&&<button className="text-btn" onClick={()=>api.skillCancel(page.revision).catch(error=>setResult(old=>({...old,error:error.message})))}>取得を中断</button>}
   {page.skill&&busy&&<ApprovalRequests revision={page.revision}/>}
-  {!page.skill&&<p className="google-read-note">編集から取得スキルを選んでください。</p>}
-  {result?.error&&<p className="google-error" role="alert">{result.error}</p>}
+  {!page.skill&&<p className="google-read-note">更新チェック設定から取得スキルを選んでください。</p>}
+  {!busy&&result?.error&&<><p className="google-error" role="alert">{result.error}</p><SkillLog id={page.id}/></>}
   {linkError&&<p className="google-error" role="alert">{linkError}</p>}
   {result?.items?.length>0&&<ul className="skill-articles" aria-label={page.name+'の取得結果'} tabIndex={0}>
    {result.items.map((item,i)=><li key={i}>
-    <h3>{item.sourceUrl?<a href={item.sourceUrl} onClick={e=>openSource(e,item.sourceUrl)}>{item.title}<span aria-hidden="true"> ↗</span></a>:item.title}</h3>
-    <p className="skill-article-summary">{item.summary}</p>
+    <div className="google-row-message skill-article-title"><strong>{item.sourceUrl?<a href={item.sourceUrl} onClick={e=>openSource(e,item.sourceUrl)}>{item.title}<span aria-hidden="true"> ↗</span></a>:item.title}</strong></div>
+    <p className="google-row-preview skill-article-summary">{item.summary}</p>
     {item.details.length>0&&<dl>{item.details.map(({label,value})=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
    </li>)}
   </ul>}
   {result&&!result.error&&!result.items.length&&<p className="google-read-note">確認した範囲に該当する情報はありません。</p>}
-  {result?.updatedAt&&<small>取得 {new Date(result.updatedAt).toLocaleString('ja-JP')}</small>}
-  <SkillLog id={page.id} busy={Boolean(page.skill&&busy)}/>
- </article>;
+ </section>;
 }
 
-export default function HomePages(){
+export default function HomePages({settingsOpen,openSettings,closeSettings,Icon}){
+ const dialog=useRef(null);
+ useEffect(()=>{
+  if(!settingsOpen)return;
+  const panel=dialog.current;panel.showModal();
+  return()=>panel.close();
+ },[settingsOpen]);
  const [pages,setPages]=useState([]),[draft,setDraft]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  useEffect(()=>{let active=true;api.homePages().then(value=>{if(active)setPages(value);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
  const [skills,setSkills]=useState([]),[loading,setLoading]=useState(false);
@@ -104,34 +124,46 @@ export default function HomePages(){
   try{setSkills(await api.homeSkills());}catch(e){setSkills([]);setError(e.message);}finally{setLoading(false);}
  }
  function edit(page){
-  setDraft({...blank,...page,instruction:page.url&&!page.skill?[page.instruction,page.url].filter(Boolean).join('\n'):page.instruction});
+  setDraft({...blank,...page,format:displayFields(page.format??'').slice(defaultFields.length).join('\n'),instruction:page.url&&!page.skill?[page.instruction,page.url].filter(Boolean).join('\n'):page.instruction});
   void loadSkills();
  }
  async function apply(remove=false){
   setError('');setBusy(true);
-  try{setPages(await (remove?api.homePageRemove(draft.id):api.homePageSave(draft)));setDraft(null);}
+  try{setPages(await (remove?api.homePageRemove(draft.id):api.homePageSave(draft)));setDraft(null);closeSettings();}
   catch(e){setError(e.message);}finally{setBusy(false);}
  }
- return <section className="portal-pages" aria-label="スキルリスト">
-  <div className="google-feed-heading"><h2>スキルリスト</h2><div><button disabled={Boolean(draft)} onClick={()=>edit(blank)}>リストを追加</button></div></div>
-  {error&&<p className="google-error" role="alert">{error}</p>}
+ function close(){if(!busy){setDraft(null);closeSettings();}}
+ return <>
+  {error&&!settingsOpen&&<p className="google-error" role="alert">{error}</p>}
+  {pages.map(page=><PageResult key={page.revision} page={page} Icon={Icon} onSettings={()=>{edit(page);openSettings();}}/>)}
+  {settingsOpen&&<dialog ref={dialog} className="modal skill-settings" aria-labelledby="skill-settings-title" onCancel={e=>{e.preventDefault();close();}}>
+   <header className="modal-title"><h2 id="skill-settings-title">更新チェック設定</h2><button className="icon-btn" disabled={busy} aria-label="更新チェック設定を閉じる" onClick={close}><Icon name="close"/></button></header>
+   {error&&<p className="google-error" role="alert">{error}</p>}
+   {!draft&&<><p className="skill-help">社内のお知らせや新着記事を定期的に読み取り、タイトルと要約をホームに表示します。チェックごとに情報を取得するスキルと、取り上げる記事の条件を指定できます。ホームを表示中は約15分ごとに更新します。</p><div className="action-tools"><button onClick={()=>edit(blank)}>更新チェックを追加</button></div>
+    {pages.map(page=><div className="skill-setting-row" key={page.id}><strong>{page.name}</strong><button className="text-btn" onClick={()=>edit(page)}>編集</button></div>)}<ResponseGuide/></>}
   {draft&&<form className="slack-instructions portal-form" onSubmit={e=>{e.preventDefault();void apply();}}>
-   <label htmlFor="portal-name">表示名（任意）</label><input id="portal-name" value={draft.name} maxLength={100} placeholder="社内のお知らせ" onChange={e=>setDraft({...draft,name:e.target.value})}/>
-   <label htmlFor="portal-skill">取得スキル</label>
-   <select id="portal-skill" required disabled={loading||busy} value={skills.find(s=>s.path===draft.skill?.path)?.path??''} onChange={e=>setDraft({...draft,autoApprove:false,skill:skills.find(s=>s.path===e.target.value)})}>
+   <label htmlFor="portal-name">ホームでの表示名（任意）</label><input id="portal-name" value={draft.name} maxLength={100} placeholder="社内のお知らせ" onChange={e=>setDraft({...draft,name:e.target.value})}/>
+   <label htmlFor="portal-skill">情報源を読み取るスキル</label>
+   <select id="portal-skill" aria-describedby="portal-skill-help" required disabled={loading||busy} value={skills.find(s=>s.path===draft.skill?.path)?.path??''} onChange={e=>setDraft({...draft,autoApprove:false,skill:skills.find(s=>s.path===e.target.value)})}>
     <option value="">{loading?'読み込み中…':'スキルを選択'}</option>{skills.map(skill=><option key={skill.path} value={skill.path}>{skill.name} · {skill.pluginId||skill.path}</option>)}
    </select>
+   <small id="portal-skill-help">Codexの作業フォルダで利用できるスキルから、対象のサイトや社内ツールの記事本文を読めるものを選びます。</small>
+   {!loading&&!skills.length&&<p className="google-read-note">利用できるスキルがありません。Codexで取得用スキルを有効にしてから、一覧を再取得してください。</p>}
    {!loading&&!skills.length&&<button type="button" className="text-btn" onClick={loadSkills}>利用できるスキルを再取得</button>}
+   <label htmlFor="portal-instruction">チェック条件（任意）</label>
+   <textarea id="portal-instruction" rows={3} maxLength={2000} value={draft.instruction} placeholder="社内ポータルの必読欄から、直近7日間に公開された記事を新しい順に最大10件。対応が必要な場合は、要約に対象者と期限を含めてください。" onChange={e=>setDraft({...draft,instruction:e.target.value})}/>
+   <small>対象の欄・期間・件数・優先したい内容を指定できます。空欄ならスキル標準の取得手順を使います。</small>
+   <label htmlFor="portal-format">ホームに追加する表示項目（任意）</label>
+   <textarea id="portal-format" rows={2} maxLength={800} value={draft.format} placeholder={'公開日\n対応期限'} onChange={e=>setDraft({...draft,format:e.target.value})}/>
+   <small>タイトルと本文のAI要約は毎回表示します。ほかに確認したい項目を1行ずつ入力してください。記事のURLが取得できれば、タイトルから元ページを開けます。</small>
    <label htmlFor="portal-approval">実行時の追加権限</label>
    <select id="portal-approval" value={draft.autoApprove?'auto':'manual'} onChange={e=>setDraft({...draft,autoApprove:e.target.value==='auto'})}>
     <option value="manual">毎回確認する</option><option value="auto">自動許可</option>
    </select>
    {draft.autoApprove&&<small>自動更新時も、このスキルが要求するコマンド実行とファイル・ネットワークへの追加アクセスを確認なしで許可します。</small>}
-   <label htmlFor="portal-format">レスポンス形式（表示項目を1行ずつ指定）</label><textarea id="portal-format" rows={3} maxLength={800} value={draft.format} onChange={e=>setDraft({...draft,format:e.target.value})}/>
-   <small>タイトルとAI要約は各項目に表示します。期限や担当者などの項目を追加できます。</small>
-   <label htmlFor="portal-instruction">追加指示（任意）</label><textarea id="portal-instruction" rows={3} maxLength={2000} value={draft.instruction} placeholder="今週中に対応が必要なお知らせを優先して" onChange={e=>setDraft({...draft,instruction:e.target.value})}/>
+   <ResponseGuide format={draft.format}/>
    <div className="action-tools"><button disabled={busy||loading||!skills.some(s=>s.path===draft.skill?.path)} type="submit">保存して確認</button><button disabled={busy} type="button" onClick={()=>setDraft(null)}>キャンセル</button>{draft.id&&<button type="button" disabled={busy} onClick={()=>apply(true)}>登録を解除</button>}</div>
   </form>}
-  {pages.map(page=><PageResult key={page.revision} page={page} onEdit={edit}/>)}
- </section>;
+  </dialog>}
+ </>;
 }

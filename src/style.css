@@ -631,10 +631,10 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .gmail-action-row span{grid-column:1/-1;font-size:12px}
 .gmail-action-row:hover{background:#eef3fa}
 
-.portal-pages{margin:16px 0}
-.portal-result{padding:10px 0;border-bottom:1px solid var(--line)}
-.portal-result header{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.portal-result header>.text-btn{overflow-wrap:anywhere;text-align:left;font-weight:600}
+.portal-result{margin-top:20px}
+.portal-result .google-feed-heading h2{min-width:0;overflow-wrap:anywhere}
+.skill-settings::backdrop{background:#26385245}
+.skill-setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
 .skill-articles{list-style:none;margin:8px 0;padding:0 10px 0 0}
 .skill-articles,.home-later-posts{
  max-height:min(38vh,320px);overflow-y:auto;overscroll-behavior-y:contain;
@@ -642,13 +642,13 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 }
 .skill-articles li{padding:10px 2px;overflow-wrap:anywhere}
 .skill-articles li+li{border-top:1px solid var(--line)}
-.skill-articles h3{margin:0;color:var(--ink);font-size:15px;line-height:1.45;font-weight:650}
-.skill-articles h3 a{color:#365987;text-decoration:underline;text-decoration-color:#a7bbd5;text-underline-offset:3px}
-.skill-articles h3 a:hover{text-decoration-color:currentColor}
-.skill-articles h3 a span{font-size:.8em;white-space:nowrap}
+.skill-article-title strong{white-space:normal;line-height:1.5}
+.skill-article-title a{color:inherit;text-decoration:underline;text-decoration-color:#a7bbd5;text-underline-offset:3px}
+.skill-article-title a:hover{text-decoration-color:currentColor}
+.skill-article-title a span{font-size:.8em;white-space:nowrap}
 .home-later-posts:focus-visible,.skill-articles:focus-visible,.skill-articles a:focus-visible{outline:2px solid #738fbb;outline-offset:-1px}
-.skill-article-summary{margin:6px 0 0;padding-left:10px;border-left:2px solid #b8c5e1;color:var(--secondary);font-size:13px;line-height:1.65;white-space:pre-line}
-.skill-articles dl{display:flex;flex-wrap:wrap;gap:3px 14px;margin:6px 0 0;font-size:12px}
+.skill-articles .skill-article-summary{display:block;margin:3px 0 0;line-height:1.6;white-space:pre-line}
+.skill-articles dl{display:flex;flex-wrap:wrap;gap:3px 14px;margin:6px 0 0;font-size:10px}
 .skill-articles dl div{display:flex;gap:6px}
 .skill-articles dt{color:var(--muted)}
 .skill-articles dd{margin:0;color:var(--ink)}
@@ -656,3 +656,14 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .portal-form input,.portal-form textarea{width:100%;min-width:0}
 
 .slack-post-link{color:var(--green);font-size:11px;text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
+
+.skill-settings{width:min(590px,90vw)}
+.skill-help,.skill-response-guide p{font-size:13px;line-height:1.7;color:var(--secondary)}
+.skill-response-guide{margin:12px 0;min-width:0;font-size:12px}
+.skill-response-guide summary{cursor:pointer;color:var(--ink);font-weight:600}
+.skill-response-guide pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--wash);border-radius:7px;font-size:12px}
+
+.home-feed-heading>div,.home-feed-heading button{display:inline-flex;align-items:center;gap:5px}
+.home-feed-heading button{white-space:nowrap}
+.home-feed-heading h2{min-width:0}
+.home-suggestions .home-feed-heading{flex-wrap:wrap}

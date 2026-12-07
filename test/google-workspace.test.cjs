@@ -103,3 +103,14 @@ test('enterprise MCP feeds and Gmail details work without Google OAuth',async t=
  assert.equal(state.feeds.gmail.error,null);
  wrongMailbox=true;await assert.rejects(feed.detail('gmail:m1'),/対象のメール/);
 });
+
+test('refreshing one home section only fetches and timestamps its service',async t=>{
+ const {store}=await fixture(t),calls=[];
+ const workspace=new GoogleWorkspace(null,store,{clock,mcp:{list:async service=>{
+  calls.push(service);return {items:[],account:'test@example.org'};
+ }}});
+ const first=await workspace.refresh('gmail');
+ assert.ok(first.feeds.gmail.updatedAt);assert.equal(first.feeds.calendar,undefined);
+ await Promise.all([workspace.refresh('calendar'),workspace.refresh('calendar')]);
+ assert.deepEqual(calls,['gmail','calendar']);assert.equal(workspace.state().busy,false);
+});

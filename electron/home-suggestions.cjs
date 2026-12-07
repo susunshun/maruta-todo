@@ -40,7 +40,7 @@ class HomeSuggestions {
   const signature=createHash('sha256').update(JSON.stringify({projects,tasks,later,raindrops,raindropAccountId:context.raindropAccountId})).digest('hex');
   return {context,signature};
  }
- state(){const {context,signature}=this.context();return {mode:this.store.settings().mode??'demo',busy:this.pending,generatedAt:this.result?.generatedAt??null,stale:Boolean(this.result&&this.result.signature!==signature),coverage:context.coverage,suggestions:(this.result?.raindropAccountId&&this.result.raindropAccountId!==context.raindropAccountId?[]:this.result?.suggestions??[]).filter(s=>!this.hidden.has(s.id))};}
+ state(){const {context,signature}=this.context();return {signature,mode:this.store.settings().mode??'demo',busy:this.pending,generatedAt:this.result?.generatedAt??null,stale:Boolean(this.result&&this.result.signature!==signature),coverage:context.coverage,suggestions:(this.result?.raindropAccountId&&this.result.raindropAccountId!==context.raindropAccountId?[]:this.result?.suggestions??[]).filter(s=>!this.hidden.has(s.id))};}
  async generate(){
   if(this.pending)throw new Error('AIが提案を作成しています。完了をお待ちください。');
   const settings=this.store.settings();
