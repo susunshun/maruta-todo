@@ -52,6 +52,11 @@ function ApprovalRequests({revision}){
 }
 
 function PageResult({page,onEdit}){
+ const [linkError,setLinkError]=useState('');
+ async function openSource(event,url){
+  event.preventDefault();setLinkError('');
+  try{await api.openExternal(url);}catch(error){setLinkError(error.message);}
+ }
  const [result,setResult]=useState(null),[busy,setBusy]=useState(true),[refresh,setRefresh]=useState(0);
  useEffect(()=>{
   if(!page.skill)return;
@@ -76,7 +81,14 @@ function PageResult({page,onEdit}){
   {page.skill&&busy&&<ApprovalRequests revision={page.revision}/>}
   {!page.skill&&<p className="google-read-note">編集から取得スキルを選んでください。</p>}
   {result?.error&&<p className="google-error" role="alert">{result.error}</p>}
-  {result?.items?.length>0&&<ul>{result.items.map((item,i)=><li key={i}><strong>{item.title}</strong><p>{item.summary}</p>{item.details.map(({label,value})=><div key={label}><small>{label}</small> {value}</div>)}</li>)}</ul>}
+  {linkError&&<p className="google-error" role="alert">{linkError}</p>}
+  {result?.items?.length>0&&<ul className="skill-articles" aria-label={page.name+'の取得結果'} tabIndex={0}>
+   {result.items.map((item,i)=><li key={i}>
+    <h3>{item.sourceUrl?<a href={item.sourceUrl} onClick={e=>openSource(e,item.sourceUrl)}>{item.title}<span aria-hidden="true"> ↗</span></a>:item.title}</h3>
+    <p className="skill-article-summary">{item.summary}</p>
+    {item.details.length>0&&<dl>{item.details.map(({label,value})=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+   </li>)}
+  </ul>}
   {result&&!result.error&&!result.items.length&&<p className="google-read-note">確認した範囲に該当する情報はありません。</p>}
   {result?.updatedAt&&<small>取得 {new Date(result.updatedAt).toLocaleString('ja-JP')}</small>}
   <SkillLog id={page.id} busy={Boolean(page.skill&&busy)}/>

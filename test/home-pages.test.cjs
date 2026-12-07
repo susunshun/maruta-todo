@@ -14,7 +14,7 @@ test('skill list uses selected skill, specified columns, AI summary and custom i
  const {pages,calls,client}=setup();
  const [page]=await pages.save({skill,format:'期限',instruction:'今週のみ'});
  const result=await pages.check(page.id);
- assert.deepEqual(result.items,[{title:'申請',summary:'金曜日までに申請してください。',details:[{label:'期限',value:'金曜日'}]}]);
+ assert.deepEqual(result.items,[{title:'申請',sourceUrl:null,summary:'金曜日までに申請してください。',details:[{label:'期限',value:'金曜日'}]}]);
  assert.deepEqual(calls[0].skill,skill);assert.equal(JSON.parse(calls[0].prompt).instruction,'今週のみ');
  await pages.check(page.id);assert.equal(calls.length,1);
  client.runStructuredTurn=async()=>({status:'unavailable',items:[]});
@@ -65,4 +65,14 @@ test('an unresolved tool permission error cannot replace earlier entries with an
  const failed=await pages.check(page.id,true);
  assert.match(failed.error,/権限/);assert.deepEqual(failed.items,previous.items);
  assert.match(pages.diagnosticLog(page.id),/skill.empty-after-permission-error/);
+});
+
+test('article links use verified web URLs and keep unlinked entries readable',async()=>{
+ const {pages,client}=setup(),[page]=await pages.save({skill});
+ client.runStructuredTurn=async({outputSchema})=>{
+  assert.ok(outputSchema.properties.items.items.required.includes('sourceUrl'));
+  return {status:'ok',items:['https://portal.example/news/1','file:///tmp/item',null].map(sourceUrl=>({field0:'記事',field1:'要約',sourceUrl}))};
+ };
+ const result=await pages.check(page.id);
+ assert.deepEqual(result.items.map(item=>item.sourceUrl),['https://portal.example/news/1',null,null]);
 });

@@ -635,8 +635,23 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .portal-result{padding:10px 0;border-bottom:1px solid var(--line)}
 .portal-result header{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .portal-result header>.text-btn{overflow-wrap:anywhere;text-align:left;font-weight:600}
-.portal-result ul{margin:8px 0;padding-left:1.5em}
-.portal-result li{line-height:1.65;overflow-wrap:anywhere}
+.skill-articles{list-style:none;margin:8px 0;padding:0 10px 0 0}
+.skill-articles,.home-later-posts{
+ max-height:min(38vh,320px);overflow-y:auto;overscroll-behavior-y:contain;
+ scrollbar-width:thin;scrollbar-color:#a7b9d1 transparent;
+}
+.skill-articles li{padding:10px 2px;overflow-wrap:anywhere}
+.skill-articles li+li{border-top:1px solid var(--line)}
+.skill-articles h3{margin:0;color:var(--ink);font-size:15px;line-height:1.45;font-weight:650}
+.skill-articles h3 a{color:#365987;text-decoration:underline;text-decoration-color:#a7bbd5;text-underline-offset:3px}
+.skill-articles h3 a:hover{text-decoration-color:currentColor}
+.skill-articles h3 a span{font-size:.8em;white-space:nowrap}
+.home-later-posts:focus-visible,.skill-articles:focus-visible,.skill-articles a:focus-visible{outline:2px solid #738fbb;outline-offset:-1px}
+.skill-article-summary{margin:6px 0 0;padding-left:10px;border-left:2px solid #b8c5e1;color:var(--secondary);font-size:13px;line-height:1.65;white-space:pre-line}
+.skill-articles dl{display:flex;flex-wrap:wrap;gap:3px 14px;margin:6px 0 0;font-size:12px}
+.skill-articles dl div{display:flex;gap:6px}
+.skill-articles dt{color:var(--muted)}
+.skill-articles dd{margin:0;color:var(--ink)}
 .portal-result small{color:var(--muted)}
 .portal-form input,.portal-form textarea{width:100%;min-width:0}
 
