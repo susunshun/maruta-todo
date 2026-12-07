@@ -2,7 +2,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const {createHash,randomUUID}=require('node:crypto');
-const {normalizeMessage,safePermalink,safeItemId}=require('./slack.cjs');
+const {normalizeMessage,channelNameOf,safePermalink,safeItemId}=require('./slack.cjs');
 const {readableTool}=require('./codex-mcp.cjs');
 const SECRET=/(?:token|secret|password|authorization|cookie|credential|api[_-]?key)/i;
 const BAD_PART=new Set(['__proto__','prototype','constructor']);
@@ -22,12 +22,13 @@ function findMessageRows(root, route) {
 }
 function normalizeReply(root,mapping={}){const matches=findMessageRows(root,mapping.items);if(!Array.isArray(matches))throw new Error('結果の配列を見つけられません。「結果の読み取り位置」で配列の位置を指定してください。');if(matches.length>1000)throw new Error('1回の結果が多すぎます。引数のlimitなどを小さくしてください。');const items=[];let skipped=0;for(const value of matches){const row=typeof value==='string'?{text:value}:value;if(!row||typeof row!=='object'){skipped++;continue;}const url=scalar(mapping.url?at(row,mapping.url):first(row,['permalink','url','link','message.permalink','message.url','metadata.url'])),permalink=safePermalink(url);const body=scalar(mapping.body?at(row,mapping.body):first(row,['text','body','content','message.text','message.body','snippet']));const itemId=safeItemId(first(row,['item_id','itemId']));
 if(!body?.trim()){skipped++;continue;}
+const name=channelNameOf(row);
 if(!permalink){
- const item=normalizeMessage({text:body,item_id:itemId},{},{allowBodyOnly:true});
+ const item=normalizeMessage({text:body,item_id:itemId,channel_name:name},{},{allowBodyOnly:true});
  if(item)items.push(item);else skipped++;
  continue;
 }
-const u=new URL(permalink),parts=u.pathname.split('/'),channel=scalar(mapping.channel?at(row,mapping.channel):first(row,['channel.id','channel_id','channelId','message.channel.id','channel']));const channelId=/^[A-Z0-9]{2,40}$/.test(channel??'')?channel:parts[2];const ptime=parts[3].slice(1);const ts=scalar(mapping.ts?at(row,mapping.ts):first(row,['ts','message_ts','message.ts','timestamp']));const messageTs=ts&&/^\d+\.\d+$/.test(ts)?ts:ptime.length>6?ptime.slice(0,-6)+'.'+ptime.slice(-6):null;const team=scalar(mapping.team?at(row,mapping.team):first(row,['team_id','workspace_id','team.id','team','message.team_id']))??scalar(first(root,['team_id','workspace_id']));const teamId=/^[A-Z0-9]{2,40}$/.test(team??'')?team:'W'+createHash('sha256').update(u.hostname).digest('hex').slice(0,24).toUpperCase();const item=normalizeMessage({text:body,item_id:itemId,ts:messageTs,permalink,channel:{id:channelId,name:scalar(first(row,['channel.name','channel_name','channelName']))??channelId},user:scalar(first(row,['user.name','user','username','author.name','author']))??'不明'},{teamId});items.push(item??normalizeMessage({text:body,item_id:itemId},{},{allowBodyOnly:true}));}if(matches.length&&!items.length)throw new Error('メッセージ本文を読み取れませんでした。読み取り位置を設定してください。');const next=mapping.cursor?at(root,mapping.cursor):first(root,['next_cursor','nextCursor','response_metadata.next_cursor','pagination.next_cursor','data.next_cursor']);const occurrences=new Map();
+const u=new URL(permalink),parts=u.pathname.split('/'),channel=scalar(mapping.channel?at(row,mapping.channel):first(row,['channel.id','channel_id','channelId','message.channel.id','channel']));const channelId=/^[A-Z0-9]{2,40}$/.test(channel??'')?channel:parts[2];const ptime=parts[3].slice(1);const ts=scalar(mapping.ts?at(row,mapping.ts):first(row,['ts','message_ts','message.ts','timestamp']));const messageTs=ts&&/^\d+\.\d+$/.test(ts)?ts:ptime.length>6?ptime.slice(0,-6)+'.'+ptime.slice(-6):null;const team=scalar(mapping.team?at(row,mapping.team):first(row,['team_id','workspace_id','team.id','team','message.team_id']))??scalar(first(root,['team_id','workspace_id']));const teamId=/^[A-Z0-9]{2,40}$/.test(team??'')?team:'W'+createHash('sha256').update(u.hostname).digest('hex').slice(0,24).toUpperCase();const item=normalizeMessage({text:body,item_id:itemId,ts:messageTs,permalink,channel:{id:channelId,name},user:scalar(first(row,['user.name','user','username','author.name','author']))??'不明'},{teamId});items.push(item??normalizeMessage({text:body,item_id:itemId,channel_name:name},{},{allowBodyOnly:true}));}if(matches.length&&!items.length)throw new Error('メッセージ本文を読み取れませんでした。読み取り位置を設定してください。');const next=mapping.cursor?at(root,mapping.cursor):first(root,['next_cursor','nextCursor','response_metadata.next_cursor','pagination.next_cursor','data.next_cursor']);const occurrences=new Map();
 const displayItems=items.map(item=>{
  const count=occurrences.get(item.key)??0;
  occurrences.set(item.key,count+1);

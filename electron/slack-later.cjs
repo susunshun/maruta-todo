@@ -2,6 +2,9 @@
 const fs=require('node:fs');
 const {randomUUID}=require('node:crypto');
 
+const {channelNameOf}=require('./slack.cjs');
+const {isDeepStrictEqual}=require('node:util');
+
 const INTERVAL_MS=5*60*1000;
 const SAMPLE_ITEMS=[
   {key:'sample-1',title:'週次ミーティングの議題を整理する',body:'金曜日の定例までに議題をまとめる。'},
@@ -21,7 +24,9 @@ class SlackLaterFeed {
     this.sampleUpdatedAt=null;
     try{
       const saved=JSON.parse(fs.readFileSync(file,'utf8'));
-      if(Array.isArray(saved.snapshot?.items))this.snapshot=saved.snapshot;
+      if(Array.isArray(saved.snapshot?.items))this.snapshot={
+        ...saved.snapshot,items:saved.snapshot.items.map(item=>item.channelName?{...item,channelName:channelNameOf(item)}:item)
+      };
       if(['mcp','instructions','command'].includes(saved.source?.method))this.source=saved.source;
       this.enabled=Boolean(this.source&&saved.enabled);
     }catch{}
@@ -104,13 +109,24 @@ class SlackLaterFeed {
     this.publish();
     try{
       const result=await request;
-      const items=page===1?result.items:[...this.snapshot.items,...result.items];
+      // A partial refresh may omit metadata even when the saved message is unchanged.
+      const knownNames=new Map();
+      if(isDeepStrictEqual(source,this.source)){
+        for(const item of this.snapshot?.items??[]){
+          if(item.channelName)knownNames.set(item.permalink||item.key,item.channelName);
+        }
+      }
+      const refreshed=result.items.map(item=>{
+        const name=item.channelName||knownNames.get(item.permalink||item.key);
+        return name?{...item,channelName:name}:item;
+      });
+      const items=page===1?refreshed:[...this.snapshot.items,...refreshed];
       if(!this.source)this.enabled=true;
       this.source=source;
       this.liveResult={...result,items,skipped:page===1?result.skipped:(this.liveResult.skipped+result.skipped)};
       this.snapshot={items,hasMore:result.hasMore,updatedAt:new Date().toISOString()};
       this.persist();
-      return result;
+      return {...result,items:refreshed};
     }catch(error){
       this.error=error.message;
       throw error;

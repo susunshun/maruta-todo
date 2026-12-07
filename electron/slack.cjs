@@ -11,6 +11,15 @@ function readable(value){return String(value??'').replace(/<@([A-Z0-9]+)>/g,'@$1
 function safeItemId(value){
  return typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:+/=|-]{0,199}$/.test(value)?value:null;
 }
+function channelNameOf(row){
+ const values=[row?.channel_name,row?.channelName,row?.channel?.name,row?.channel,row?.message?.channel?.name,row?.message?.channel_name,row?.message?.channel];
+ for(const value of values){
+  if(typeof value!=='string')continue;
+  const name=value.trim().replace(/^#+/,'').trim();
+  if(name && !/^(不明|unknown)$/i.test(name) && !/^[CDG][A-Z0-9]{7,}$/.test(name) && name!==row.channelId)return name.slice(0,100);
+ }
+ return null;
+}
 function normalizeMessage(match,identity,{allowBodyOnly=false}={}){
  try{
   const channel=match.channel?.id,ts=match.ts;
@@ -22,7 +31,7 @@ function normalizeMessage(match,identity,{allowBodyOnly=false}={}){
   return {
    key,teamId:identity.teamId,channelId:channel,ts,permalink,...(itemId?{itemId}:{}),
    body,title:(body.split('\n').find(s=>s.trim())??'Slackからのタスク').trim().slice(0,300),
-   channelName:String(match.channel?.name??channel??'不明').slice(0,100),
+   channelName:channelNameOf(match),
    author:String(match.user??match.username??'不明').slice(0,100)
   };
  }catch{return null;}
@@ -59,4 +68,4 @@ class SlackService{
  import({projectId,status,keys}={}){return this.exclusive(async()=>{if(!this.identity)throw new Error('Slackの一覧を再取得してください。');if(!Array.isArray(keys)||!keys.length||keys.length>100||keys.some(k=>typeof k!=='string'))throw new Error('追加するメッセージを1〜100件選んでください。');const items=[...new Set(keys)].map(key=>{const item=this.cache.get(key);if(!item||item.teamId!==this.identity.teamId)throw new Error('一覧を再取得してメッセージを選び直してください。');return item;});const result=this.store.importSlack({projectId,status,items});return {...result,items:this.store.slackCandidates(items)};});}
  messageLink(key){const item=this.cache.get(key);if(!item)throw new Error('Slackの一覧を再取得してください。');return safePermalink(item.permalink);}
 }
-module.exports={SlackClient,SlackVault,SlackService,sourceKey,safePermalink,safeItemId,normalizeMessage};
+module.exports={SlackClient,SlackVault,SlackService,sourceKey,safePermalink,safeItemId,channelNameOf,normalizeMessage};

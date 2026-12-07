@@ -9,13 +9,14 @@ const slackOutputPrompt = `結果は次の構造のJSONだけで返してくだ�
   "items": [
     {
       "text": "Slackメッセージの本文",
+      "channel_name": "投稿元のチャンネル名",
       "permalink": null,
       "item_id": "元のレスポンスに含まれる投稿のID"
     }
   ]
 }
 
-itemsは最大50件です。textには本文を入れます。permalinkには実際のSlackの元リンク、item_idには実際の投稿IDを入れてください。両方とも省略できます。取得元にない項目はnullにしてください。
+itemsは最大50件です。textには本文を入れます。channel_nameには取得元のチャンネル名を入れ、不明ならnullにしてください。permalinkには実際のSlackの元リンク、item_idには実際の投稿IDを入れてください。両方とも省略できます。取得元にない項目はnullにしてください。
 該当なしは {"status":"ok","items":[]}、取得できなかった場合は {"status":"unavailable","items":[]} を返してください。`;
 
 export function SlackIcon({size=18}){return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 2a2 2 0 0 1 2 2v6H9a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z" fill="currentColor" opacity=".72"/><circle cx="3" cy="8" r="2" fill="currentColor" opacity=".72"/><path d="M22 9a2 2 0 0 1-2 2h-6V9a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2Z" fill="currentColor" opacity="1"/><circle cx="16" cy="3" r="2" fill="currentColor" opacity="1"/><path d="M15 22a2 2 0 0 1-2-2v-6h2a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2Z" fill="currentColor" opacity=".6"/><circle cx="21" cy="16" r="2" fill="currentColor" opacity=".6"/><path d="M2 15a2 2 0 0 1 2-2h6v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z" fill="currentColor" opacity=".86"/><circle cx="8" cy="21" r="2" fill="currentColor" opacity=".86"/></svg>;}

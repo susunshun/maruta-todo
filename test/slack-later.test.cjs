@@ -130,3 +130,18 @@ test('a sample can be consulted on and added without contacting Slack',async t=>
   assert.equal(store.slackImportRecord(sample),null);
   assert.equal(feed.state().sample,true);
 });
+
+test('refresh replaces a legacy unknown channel and retains the new name on partial updates',async t=>{
+  const source={method:'mcp'};
+  const row={...item,key:'item:saved-1',itemId:'saved-1'};
+  const {file}=setup(t,()=>result);
+  fs.writeFileSync(file,JSON.stringify({source,snapshot:{items:[{...row,channelName:'不明'}]}}));
+  let channelName='design';
+  const feed=new SlackLaterFeed(file,async()=>({...result,items:[{...row,channelName}]}),()=>{});
+  assert.equal(feed.state().items[0].channelName,null);
+  await feed.refresh();
+  channelName=null;
+  await feed.refresh();
+  assert.equal(feed.state().items[0].channelName,'design');
+  assert.equal(JSON.parse(fs.readFileSync(file)).snapshot.items[0].channelName,'design');
+});

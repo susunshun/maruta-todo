@@ -71,14 +71,15 @@ test('instruction-based fetch requests the app schema and only imports selected 
    return {
     fetchSlack:async request=>{
      assert.equal(request.prompt,'既存の読み取り用コマンドで取得');
-     assert.deepEqual(request.outputSchema.properties.items.items.required,['text','permalink','item_id']);
-     return {status:'ok',items:[wireItem(),{text:'invalid',permalink:'https://example.test'}]};
+     assert.deepEqual(request.outputSchema.properties.items.items.required,['text','permalink','item_id','channel_name']);
+     return {status:'ok',items:[{...wireItem(),channel_name:'design'},{text:'invalid',permalink:'https://example.test'}]};
     },
     stop:()=>{stopped=true;}
    };
   }}
  ));
  assert.ok(stopped);
+ assert.equal(result.items[0].channelName,'design');
  assert.equal(result.skipped,0);
  assert.equal(result.items.length,2);
  assert.equal(result.items[1].permalink,null);
@@ -123,7 +124,7 @@ test('direct Slack command sends 17 results in an unfamiliar format to Codex and
    return {
     formatSlack:async request=>{
      assert.equal(JSON.parse(request.prompt).stdout,payload);
-     assert.deepEqual(request.outputSchema.properties.items.items.required,['text','permalink','item_id']);
+     assert.deepEqual(request.outputSchema.properties.items.items.required,['text','permalink','item_id','channel_name']);
      return {status:'ok',items:[...messages,wireItem(999)]};
     },
     stop:()=>{}
@@ -196,7 +197,7 @@ test('17 Slack items with only item_id can be imported once each and undone',asy
 test('structured command JSON displays all 17 rows including repeated IDs',async t=>{
  const {fetchSlackWithCommand}=require('../electron/slack-instructions.cjs');
  const {service,dir}=await fixture(t);
- const entries=Array.from({length:17},(_,i)=>({text:'Message '+(i+1),item_id:'saved-'+(i+1),permalink:null}));
+ const entries=Array.from({length:17},(_,i)=>({text:'Message '+(i+1),channel:{name:'#design'},item_id:'saved-'+(i+1),permalink:null}));
  const fetch=rows=>service.fetchCandidates(()=>fetchSlackWithCommand({
   executable:process.execPath,
   args:JSON.stringify(['-e','process.stdout.write(process.argv[1])',JSON.stringify({status:'ok',items:rows})])
@@ -206,6 +207,7 @@ test('structured command JSON displays all 17 rows including repeated IDs',async
   createClient:()=>{assert.fail('Valid structured JSON should not go through model formatting');}
  }),'command');
  const result=await fetch(entries);
+ assert.equal(result.items[0].channelName,'design');
  assert.equal(result.sourceCount,17);
  assert.equal(result.items.length,17);
  assert.deepEqual(result.items.map(item=>item.itemId),entries.map(item=>item.item_id));
