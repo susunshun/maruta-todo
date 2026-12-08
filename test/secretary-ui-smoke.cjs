@@ -1,0 +1,136 @@
+// Run with the Electron binary after building. All application data and Orca mail stay in this fixture.
+'use strict';
+const fs = require('node:fs'),
+  path = require('node:path'),
+  os = require('node:os');
+const assert = require('node:assert/strict');
+const {app} = require('electron');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'maruta-secretary-ui-'));
+app.setPath('appData', dir);
+app.setPath('userData', path.join(dir, 'profile'));
+app.commandLine.appendSwitch('use-mock-keychain');
+process.env.MICHI_DATA_DIR = path.join(dir, 'store');
+process.env.ORCA_CLI_COMMAND = path.join(dir, 'fixture-orca');
+const receiptFile = path.join(dir, 'receipt.json');
+process.env.SECRETARY_TEST_RECEIPT = receiptFile;
+const tableMessage = process.env.MARUTA_TEST_CHAT_SAMPLE
+  ? fs.readFileSync(process.env.MARUTA_TEST_CHAT_SAMPLE,'utf8')
+  : '**未完了のTodo**\n\n| タスク | 優先度 |\n|---|---|\n| 動作確認 | 高 |\n| 手順を書く | 通常 |\n| 結果を確認 | 通常 |';
+const sample = tableMessage+'\n\n- **確認項目** [参照](https://example.org/) と `TODO`\n\n```text\n確認用コード\n```';
+fs.writeFileSync(
+  process.env.ORCA_CLI_COMMAND,
+  `#!/usr/bin/env node
+const fs=require('node:fs'),args=process.argv.slice(2),file=process.env.SECRETARY_TEST_RECEIPT;
+const target={orcaSessionId:'ui-1',worktreeId:'workspace-1',workspace:'UI検証',title:'検証用',state:'done',kind:'chat',agent:'codex'};
+let result;
+switch(args.slice(0,2).join(' ')){
+ case 'repo list':result={repos:[{id:'smoke-repo',path:require('path').join(process.env.MICHI_DATA_DIR,'Maruta Secretary')}]};break;
+ case 'worktree list':result={worktrees:[{id:'smoke-work',repoId:'smoke-repo',branch:'maruta-secretary'}]};break;
+ case 'agent launch':result={outcome:{kind:'structured',sessionId:'secretary-ui'}};break;
+ case 'terminal create':result={terminal:{worktreeId:'smoke-work',paneKey:'t:l',handle:'term_fixture'}};break;
+ case 'agent list':result={agents:[target]};break;
+ case 'agent show':if(args[2]==='orca_session_id:secretary-ui'){result={orcaSessionId:'secretary-ui',places:[{kind:'chat',worktreeId:'smoke-work',state:'done'}]};break;}result={orcaSessionId:'ui-1',places:[target]};break;
+ case 'orchestration send':if(args.includes('orca_session_id:secretary-ui')){fs.writeFileSync(file+'.chat',JSON.stringify(args));result={messageId:'chat-msg'};break;}fs.writeFileSync(file,JSON.stringify(args),{flag:'wx'});result={messageId:'receipt-ui'};break;
+ case 'agent read':{if(args[2]==='orca_session_id:secretary-ui'){const entries=[];if(fs.existsSync(file+'.chat')){const a=JSON.parse(fs.readFileSync(file+'.chat'));entries.push({kind:'message',role:'user',text:'──── From: fixture\\nSubject: '+a[a.indexOf('--subject')+1]+'\\n'+a[a.indexOf('--body')+1]},{kind:'message',role:'assistant',text:${JSON.stringify(sample)}});}result={orcaSessionId:'secretary-ui',state:'done',entries};break;}const mail=JSON.parse(fs.readFileSync(file));result={orcaSessionId:'ui-1',entries:[{kind:'message',role:'user',text:mail[mail.indexOf('--body')+1]},{kind:'message',role:'assistant',text:'結果：議事録を整理しました。\\n成果物：notes.md'}]};break;}
+ default:process.exit(2);
+}
+console.log(JSON.stringify({ok:true,result}));
+`,
+  {mode: 0o700}
+);
+app.on('browser-window-created', (_event, win) => {
+  win.webContents.once('did-finish-load', async () => {
+    try {
+      const pages = ['main.google-home','main.secretary','main.main-panel'];
+      async function verifyPage(number) {
+        const page = pages[number-1];
+        for (let attempt=0; attempt<100; attempt++) {
+          const matches = await win.webContents.executeJavaScript(`Boolean(document.querySelector('${page}') &&
+            document.querySelectorAll('.sidebar [aria-current=page]').length===1 &&
+            document.querySelector('.sidebar button.active[aria-current=page][aria-keyshortcuts="Meta+${number}"]'))`);
+          if (matches) return;
+          await new Promise(resolve=>setTimeout(resolve,50));
+        }
+        throw Error('Sidebar selection or page mismatch for '+number);
+      }
+      await verifyPage(1);
+      for (const number of [2,3,1]) {
+        await win.webContents.executeJavaScript(`document.querySelector('.sidebar [aria-keyshortcuts="Meta+${number}"]').click()`);
+        await verifyPage(number);
+      }
+      win.focus();
+      for (const number of [2,3,1]) {
+        for (const type of ['keyDown','keyUp']) {
+          win.webContents.sendInputEvent({type,keyCode:String(number),modifiers:['meta']});
+        }
+        await verifyPage(number);
+      }
+      await win.webContents.executeJavaScript(`(async()=>{
+       const wait=async(fn)=>{for(let i=0;i<200;i++){const value=fn();if(value)return value;await new Promise(resolve=>setTimeout(resolve,50));}throw Error('UI timeout: '+(document.querySelector('[role=alert]')?.textContent||document.body.innerText.slice(-300)));};
+       const button=name=>wait(()=>[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===name&&!b.matches(':disabled')));
+       const click=async name=>(await button(name)).click();
+       const select=(el,value)=>{el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));};
+       await click('秘書に相談');
+       const chat=await wait(()=>document.querySelector('textarea[aria-label="秘書へのメッセージ"]'));
+       if(!document.querySelector('main.secretary') || document.querySelector('[aria-modal=true]') || !document.querySelector('.sidebar [aria-current=page]')?.textContent.includes('秘書に相談'))throw Error('Secretary must be the active main page');
+       if(document.querySelector('.secretary select'))throw Error('unexpected selector in chat');
+       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(chat,${JSON.stringify(sample)});
+       chat.dispatchEvent(new Event('input',{bubbles:true}));
+       await click('送信');
+       async function verifyMarkdown() {
+         for (const role of ['user','assistant']) {
+           const bubble=await wait(()=>document.querySelector('.secretary-message.'+role+' .chat-markdown table')?.closest('.chat-markdown'));
+           const rows=[...bubble.querySelector('table').rows];
+           if (rows.length!==4 || rows[0].cells[0].textContent!=='タスク' || rows[0].cells[1].textContent!=='優先度' ||
+               !rows.every(row=>row.cells.length===2) || rows[0].cells[1].getBoundingClientRect().left!==rows[1].cells[1].getBoundingClientRect().left ||
+               !bubble.querySelector('li strong') || !bubble.querySelector('li a[href="https://example.org/"]') ||
+               bubble.querySelector('li code')?.textContent!=='TODO' || bubble.querySelector('pre code')?.textContent!=='確認用コード' ||
+               bubble.textContent.includes('[Maruta 読み取り機能]')) throw Error('Markdown rendering mismatch: '+role);
+         }
+       }
+       await verifyMarkdown();
+       await click('今日のホーム');
+       await wait(()=>document.querySelector('main.google-home'));
+       await click('秘書に相談');
+       await verifyMarkdown();
+       await click('依頼・送信履歴を開く');
+       const field=await wait(()=>document.querySelector('.secretary form textarea:not(:disabled)'));
+       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'先週の議事録から未解決事項を整理');
+       field.dispatchEvent(new Event('input',{bubbles:true}));
+       await click('依頼を作成して洗練');
+       await click('Orcaの宛先を選ぶ');
+       const target=await wait(()=>[...document.querySelectorAll('.secretary select')].find(el=>el.options[1]?.textContent.includes('UI検証')));
+       select(target,target.options[1].value);
+       await click('送信内容を確認');
+       await button('この宛先に第1版を送信することを承認');
+     })()`);
+      assert.equal(fs.existsSync(receiptFile), false);
+      await win.webContents.executeJavaScript(`(async()=>{
+       const click=async label=>{for(let i=0;i<200;i++){const b=[...document.querySelectorAll('.secretary button')].find(b=>b.textContent.trim()===label&&!b.matches(':disabled'));if(b){b.click();return;}await new Promise(r=>setTimeout(r,50));}throw Error(label+' not available');};
+       await click('この宛先に第1版を送信することを承認');await click('進捗を再取得');await click('成果を確認済みにする');await click('戻る');
+     })()`);
+      await win.webContents.executeJavaScript(`(async()=>{
+        const wait=async fn=>{for(let i=0;i<150;i++){const el=fn();if(el)return el;await new Promise(r=>setTimeout(r,40));}throw Error('Page navigation timed out');};
+        const click=async selector=>(await wait(()=>document.querySelector(selector))).click();
+        await wait(()=>document.querySelector('.google-home'));
+        await click('.sidebar .projects button');
+        await click('[data-task-id] button');
+        await wait(()=>document.querySelector('.task-detail .task-refinement'));
+        if([...document.querySelectorAll('.task-detail button')].some(b=>b.textContent.includes('秘書に相談')))throw Error('Obsolete secretary button');
+        await click('.sidebar [aria-keyshortcuts="Meta+2"]');
+        await wait(()=>document.querySelector('main.secretary'));
+        if(document.querySelector('.task-detail'))throw Error('Task panel overlaps secretary');
+        [...document.querySelectorAll('.secretary-header button')].find(b=>b.textContent==='戻る').click();
+        await wait(()=>document.querySelector('.task-detail'));
+      })()`);
+      assert.ok(fs.readFileSync(receiptFile, 'utf8').includes('先週の議事録'));
+      console.log('Secretary UI: preview, approval, dispatch, refresh and review passed');
+      app.exit(0);
+    } catch (e) {
+      console.error(e);
+      app.exit(1);
+    }
+  });
+});
+app.on('quit', () => fs.rmSync(dir, {force: true, recursive: true}));
+require('../electron/main.cjs');

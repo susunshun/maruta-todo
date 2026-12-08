@@ -20,6 +20,8 @@ class Store {
     store.db.run(`PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),parent_id TEXT REFERENCES tasks(id),title TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '',due_date TEXT,estimate_minutes INTEGER,priority TEXT NOT NULL DEFAULT 'normal',status TEXT NOT NULL DEFAULT 'todo',version INTEGER NOT NULL DEFAULT 1,deleted INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS secretary_requests(id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,version INTEGER NOT NULL,payload TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS secretary_by_task ON secretary_requests(task_id);
       CREATE TABLE IF NOT EXISTS task_refinements(task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,payload TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS orca_sessions(task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,session_id TEXT NOT NULL,title TEXT NOT NULL,PRIMARY KEY(task_id,session_id));
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
@@ -255,7 +257,7 @@ class Store {
       return {taskId:task.id,projectId,archived:false,added:true};
     });
   }
-  updateTask(input) {
+  updateTask(input, requestId=null) {
     const old=this.task(input.id);if(!old||old.deleted)throw new Error('タスクが見つかりません。');
     if(old.version!==input.version)throw new Error('別の操作で更新されています。最新の内容を確認してください。');
     if(old.parent_id&&input.status!=null)throw new Error('サブタスクにステータスは設定できません。');
@@ -264,7 +266,16 @@ class Store {
       if(!old.parent_id||typeof input.subtaskDone!=='boolean')throw new Error('サブタスクの完了状態を確認してください。');
       data.subtask_done=Number(input.subtaskDone);
     }
-    return this.transaction(()=>{this.updateRow(old.id,data);const after=this.task(old.id);this.change(old.project_id,'タスクを編集',[old],[after]);return after;});
+    return this.transaction(()=>{
+      if(requestId){
+        this.run('INSERT INTO codex_task_receipts VALUES(?)',[requestId]);
+        if(Object.entries(data).every(([key,value])=>old[key]===value))return old;
+      }
+      this.updateRow(old.id,data);
+      const after=this.task(old.id);
+      this.change(old.project_id,'タスクを編集',[old],[after]);
+      return after;
+    });
   }
   moveTask({id,version,status,beforeId=null}) {
     const old=this.task(id);if(!old||old.deleted||old.parent_id)throw new Error('移動する親タスクが見つかりません。');

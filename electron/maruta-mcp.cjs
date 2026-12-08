@@ -3,7 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
 const {resolveDataDir} = require('./data-path.cjs');
-const {enqueue} = require('./task-inbox.cjs');
+const {enqueue,waitForUpdate} = require('./task-inbox.cjs');
 const {version} = require('../package.json');
 
 const isPackaged = process.argv.includes('--packaged');
@@ -28,13 +28,20 @@ const tool = {
   },
   annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false}
 };
+const updateTool = {
+  name:'update_task_status',
+  description:'Update a Maruta task by ID. Supply exactly one of done or status (project lane ID or name). Subtasks support done only. Optionally require a known version. Applied means saved by the running app, queued means awaiting import.',
+  inputSchema:{type:'object',required:['taskId'],additionalProperties:false,oneOf:[{required:['done']},{required:['status']}],
+    properties:{taskId:{type:'string'},done:{type:'boolean'},status:{type:'string'},version:{type:'integer',minimum:1}}},
+  annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false}
+};
 const supportedVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
 function reply(id, payload) {
   process.stdout.write(JSON.stringify({jsonrpc: '2.0', id, ...payload}) + '\n');
 }
 
-function dispatch({id, method, params}) {
+async function dispatch({id, method, params}) {
   if (id === undefined) return;
   switch (method) {
     case 'initialize':
@@ -47,21 +54,23 @@ function dispatch({id, method, params}) {
       reply(id, {result: {}});
       break;
     case 'tools/list':
-      reply(id, {result: {tools: [tool]}});
+      reply(id, {result: {tools: [tool,updateTool]}});
       break;
     case 'tools/call':
-      if (params?.name !== tool.name) {
+      if (![tool.name,updateTool.name].includes(params?.name)) {
         reply(id, {error: {code: -32602, message: 'Unknown tool'}});
         break;
       }
       try {
-        const result = enqueue(dataDir, params.arguments);
+        const update=params.name===updateTool.name;
+        const receipt=enqueue(dataDir,params.arguments,update?'update_status':'add');
+        const result=update?await waitForUpdate(dataDir,receipt):receipt;
         reply(id, {result: {content: [{
           type: 'text',
-          text: JSON.stringify({...result, message: '追加依頼をこのMacに保存しました。Maruta TODOの起動中または次回起動時に取り込まれます。'})
+          text: JSON.stringify({...result, message: update?(result.status==='applied'?'Marutaで更新しました。':'受付済みです。アプリでの反映はまだ確認できません。'):'追加依頼をこのMacに保存しました。Maruta TODOの起動中または次回起動時に取り込まれます。'})
         }]}});
       } catch (error) {
-        const message = error.code ? '追加依頼をこのMacに保存できませんでした。' : error.message;
+        const message = error.code ? '依頼をこのMacに保存できませんでした。' : error.message;
         reply(id, {result: {isError: true, content: [{type: 'text', text: message}]}});
       }
       break;

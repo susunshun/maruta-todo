@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      marked:
+        specifier: 15.0.12
+        version: 15.0.12
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -32,6 +35,11 @@ importers:
         version: 45.2.1
 
 packages:
+
+  marked@15.0.12:
+    resolution: {integrity: sha512-8dD6FusOQSrpv9Z1rdNMdlSgQOIP880DHqnohobOmYLElGEqAL/JvxvuxZO16r4HtjTlfPRDC1hbvxC9dPN2nA==}
+    engines: {node: ">= 18"}
+    hasBin: true
 
   '@babel/code-frame@8.0.6':
     resolution: {integrity: sha512-uMHhvmDmwFiLuiozaoRYTZHqMFuu3fem/X9JY78lohAuLoh8LSGGC8JqUzo2cVuBsBxkjMZNk56CE7ock8Xxkw==}
@@ -314,6 +322,8 @@ packages:
     engines: {node: '>=18.12.0'}
 
 snapshots:
+
+  marked@15.0.12: {}
 
   '@babel/code-frame@8.0.6':
     dependencies:

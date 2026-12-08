@@ -22,6 +22,7 @@ export default function TaskDetail({projectId,taskId,epics,Icon,onClose,onNaviga
  function fail(error){if(alive.current)setNotice({type:'error',text:error.message??String(error)});}
  async function changed(){await refresh();await onChanged();}
  useEffect(()=>{alive.current=true;refresh().catch(fail);const off=api.onEvent(event=>{
+   if(event.type==='codex-inbox'){if(event.task?.project_id===projectId)refresh().catch(fail);return;}
    if(event.projectId!==projectId){if(event.type==='idle')refresh().catch(fail);return;}
    if(event.scopeTaskId!==taskId){if(event.type==='idle')refresh().catch(fail);else if(event.type==='progress'||event.type==='partial')setRun({id:event.runId,projectId,scopeTaskId:event.scopeTaskId??null});return;}
    if(event.type==='idle'){lastFinished.current=event.runId;setRun(null);setPartial('');changed().catch(fail);}

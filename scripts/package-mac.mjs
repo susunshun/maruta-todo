@@ -20,6 +20,8 @@ const appDir=path.join(target,'Contents/Resources/app');fs.mkdirSync(appDir,{rec
 fs.copyFileSync('THIRD-PARTY-NOTICES.txt',path.join(appDir,'THIRD-PARTY-NOTICES.txt'));
 // Only ship executable application sources from electron/. Local credentials live alongside them during development.
 fs.mkdirSync(path.join(appDir,'electron'));
+fs.cpSync('electron/refinement-workspace',path.join(appDir,'electron/refinement-workspace'),{recursive:true});
+fs.copyFileSync('electron/secretary-agent.md',path.join(appDir,'electron','secretary-agent.md'));
 for (const entry of fs.readdirSync('electron', {withFileTypes:true})) {
   if (entry.isFile() && /\.(cjs|sh)$/.test(entry.name)) {
     fs.copyFileSync(path.join('electron',entry.name),path.join(appDir,'electron',entry.name));

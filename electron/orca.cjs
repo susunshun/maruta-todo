@@ -10,12 +10,28 @@ function sessionId(value){
   return id;
 }
 async function query(args){
+  const sendsMail=args[0]==='orchestration'&&args[1]==='send';
   const startsAgent=args[1]==='launch'||args[1]==='create';
   try{
     const {stdout}=await run(executable,[...args,'--environment','local','--json'],{timeout:startsAgent?90000:10000,maxBuffer:16*1024*1024});
     const reply=JSON.parse(stdout);
     if(reply.ok)return reply.result;
+    if(sendsMail)throw Object.assign(new Error(),{stdout});
   }catch(error){
+    if(sendsMail){
+      let code=error.code;
+      try{code=JSON.parse(error.stdout).error?.code??code;}catch{}
+      const rejection={
+        ENOENT:'Orca CLIがありません。インストール先を確認してください。',
+        runtime_access_denied:'Orcaへのアクセスが拒否されました。接続設定を確認してください。',
+        no_active_sender_terminal:'送信元のOrcaセッションを特定できません。Marutaを終了し、ローカルOrcaの専用ターミナルから起動してください。',
+        method_not_found:'このOrcaはセッションへのメール送信に対応していません。Orcaのバージョンを確認してください。',
+        invalid_argument:'Orcaが宛先または送信引数を拒否しました。CLIの対応版と宛先を確認してください。',
+        not_found:'送信先が見つかりません。セッションを選び直してください。'
+      }[code];
+      if(rejection)throw Object.assign(new Error(rejection),{notSent:true});
+      throw new Error('Orcaの送信結果を取得できません。履歴と受領状況を確認してください。');
+    }
     if(startsAgent&&error.code!=='ENOENT')throw new Error('開始結果を確認できません。再度開始する前にOrcaのセッション一覧を確認してください。');
     if(error.code==='ENOENT')throw new Error('Orca CLIが見つかりません。Orcaのインストール先を確認してください。');
   }
@@ -136,4 +152,4 @@ async function launch(task,target,request=query){
   }
   throw new Error('開始結果からセッションIDを取得できませんでした。Orcaを確認し、「セッションを選ぶ」から紐付けてください。');
 }
-module.exports={sessionId,sessions,locate,openLocation,summary,workspaces,launch};
+module.exports={query,sessionId,sessions,locate,openLocation,summary,workspaces,launch};

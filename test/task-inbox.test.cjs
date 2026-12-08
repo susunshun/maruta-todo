@@ -59,3 +59,32 @@ test('MCP queues while the store is closed and imports each request once after s
   assert.equal(fs.existsSync(pending), false);
   assert.equal(fs.readdirSync(path.dirname(pending)).filter(name => name.endsWith('.failed')).length, 1);
 });
+
+test('MCP status updates use the project lanes, child completion and atomic receipts', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'maruta-status-'));
+  const store=await Store.open(path.join(dir,'michi.sqlite'),{seed:false});
+  t.after(()=>{store.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const parent=store.addTask({projectId:'inbox',title:'親'});
+  const child=store.addTask({projectId:'inbox',parentId:parent.id,title:'子'});
+  const {waitForUpdate}=require('../electron/task-inbox.cjs');
+  async function update(taskId,args){
+    const receipt=enqueue(dir,{taskId,...args},'update_status');
+    drain(dir,store,()=>{});
+    return waitForUpdate(dir,receipt);
+  }
+  assert.equal((await update(parent.id,{status:'DOING'})).status,'applied');
+  assert.equal(store.task(parent.id).status,'doing');
+  assert.equal((await update(parent.id,{done:true})).status,'applied');
+  assert.equal(store.task(parent.id).status,'done');
+  const version=store.task(parent.id).version;
+  await update(parent.id,{done:true});
+  assert.equal(store.task(parent.id).version,version);
+  await update(child.id,{done:true});
+  assert.equal(store.task(child.id).subtask_done,1);
+  await update(child.id,{done:false});
+  assert.equal(store.task(child.id).subtask_done,0);
+  await assert.rejects(update(child.id,{status:'doing'}),/サブタスク/);
+  await assert.rejects(update(parent.id,{status:'missing'}),/レーン/);
+  await assert.rejects(update(parent.id,{done:false,version:1}),/更新/);
+  await assert.rejects(update('missing',{done:true}),/見つかりません/);
+});

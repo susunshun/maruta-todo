@@ -2,6 +2,7 @@
 const {GoogleWorkspace}=require('./google-workspace.cjs');
 const {RaindropAuth,loadRaindropClient}=require('./raindrop-auth.cjs');
 const {RaindropWorkspace}=require('./raindrop-workspace.cjs');
+const {Secretary,outgoing}=require('./secretary.cjs');
 const {TaskRefinement}=require('./task-refinement.cjs');
 const {ArticleSummaries}=require('./article-summaries.cjs');
 const {ReadingList}=require('./reading-list.cjs');
@@ -81,6 +82,11 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
         await new Promise(resolve=>setTimeout(resolve,100));
       }
       throw new Error('Petsの表示状態を確認できませんでした。');
+    });
+    handle('revealSecretaryFile',value=>{
+      if(typeof value!=='string'||!path.isAbsolute(value)||value.startsWith('//')||!fs.existsSync(value))
+        throw new Error('ファイルが見つかりません。');
+      shell.showItemInFolder(value);
     });
     handle('openExternal',value=>{const url=safeLink(value);if(!url)throw new Error('リンクを開けません。');return shell.openExternal(url);});
     const {GoogleMcp}=require('./google-mcp.cjs');
@@ -222,10 +228,26 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     handle('slackList',()=>slackLater.refresh({method:'mcp'}));
 
     handle('state',projectId=>state(projectId));
-    const refinements=new TaskRefinement(store,()=>new CodexClient({cwd,executable:store.settings().codexPath||discoverCodex()}));
+    const refinements=new TaskRefinement(store,(skillCwd)=>new CodexClient({cwd:skillCwd??cwd,executable:store.settings().codexPath||discoverCodex()}));
+    const conversation=new (require('./secretary-conversation.cjs').SecretaryConversation)(dataDir);
+    handle('secretaryConnect',()=>conversation.connect());
+    handle('secretaryRead',()=>conversation.read());
+    handle('secretaryAcknowledge',tag=>conversation.acknowledge(tag));
+    handle('secretaryTalk',message=>conversation.send(message));
+    const secretary=new Secretary(store,refinements,safeStorage);
+    handle('secretaryList',(project,task)=>secretary.list(project,task));
+    handle('secretaryCreate',(project,task,message,mode)=>secretary.create(project,task,message,mode));
+    handle('secretaryOperate',(id,version,action,opts)=>secretary.operate(id,version,action,opts));
+    handle('secretaryIntent',(...args)=>secretary.intent(...args));
+    handle('secretaryTargets',()=>secretary.orca.list());
+    handle('secretaryPreview',(id,version)=>{
+      const r=secretary.get(id);
+      if(r.version!==version||r.state!=='ready')throw new Error('送信する版を再確認してください。');
+      return outgoing(r,r.revisions.at(-1)).body;
+    });
     handle('refinementCopy',markdown=>{text(markdown,'依頼書',80000);clipboard.writeText(markdown);});
     handle('refinementLoad',id=>refinements.load(id));
-    handle('refinementGenerate',(...args)=>refinements.generate(...args));
+    handle('refinementGenerate',(id,mode,answers,phase,draft,level)=>refinements.generate(id,mode,answers,phase,true,draft,null,{level}));
     handle('refinementSave',(...args)=>refinements.save(...args));
     handle('refinementCancel',id=>refinements.cancel(id));
     app.once('before-quit',()=>{for(const id of refinements.jobs.keys())refinements.cancel(id);});
