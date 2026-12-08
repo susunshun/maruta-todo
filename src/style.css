@@ -680,3 +680,5 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .brief-preview {max-height:440px;overflow:auto;padding:12px;border:1px solid var(--line,#ddd);border-radius:8px;overflow-wrap:anywhere}
 .brief-preview p {white-space:pre-wrap;margin:5px 0}
 .brief-preview h3,.brief-preview h4 {margin:12px 0 4px}
+.home-refresh-switch{display:inline-flex;align-items:center;gap:6px;padding:5px 8px;color:var(--secondary);font-size:11px}
+.home-refresh-switch[aria-checked=true] .pets-switch{background:#557da4;justify-content:flex-end}

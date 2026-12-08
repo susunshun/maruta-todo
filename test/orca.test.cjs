@@ -80,3 +80,20 @@ test('overview retains prior progress locally if Codex is unavailable',async()=>
   const result=await read('one');
   assert.equal(result.unavailable,true);assert.deepEqual(result.lines,['これまでの報告：fixed A','現在の依頼：check B','直近の操作：inspect']);
 });
+
+test('new worktree launches a linked chat in the explicitly selected repository',async()=>{
+  const mutations=[];
+  const request=async args=>{
+    if(args[0]==='open')return {};
+    if(args[1]==='list')return {worktrees:[{id:'repo::/main',repoId:'repo',path:'/main'}]};
+    mutations.push(args);
+    return {worktree:{id:'repo::/fix'},launch:{outcome:{kind:'structured',sessionId:'created-chat'}}};
+  };
+  const task={title:'タスク',notes:'作業メモ'};
+  assert.equal(await launch(task,{repoKey:'repo',name:' fix '},request),'created-chat');
+  assert.deepEqual(mutations[0].slice(0,-1),['worktree','create','--repo','id:repo','--name','fix','--no-parent','--agent','codex','--surface','chat','--prompt']);
+  assert.match(mutations[0].at(-1),/タスク\s+作業メモ/);
+  await assert.rejects(launch(task,{repoKey:'missing',name:'fix'},request),/リポジトリ/);
+  await assert.rejects(launch(task,{repoKey:'repo',name:' '},request),/ワークツリー名/);
+  assert.equal(mutations.length,1);
+});

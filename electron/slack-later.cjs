@@ -13,11 +13,12 @@ const SAMPLE_ITEMS=[
 ];
 
 class SlackLaterFeed {
-  constructor(file,fetch,onChange,{intervalMs=INTERVAL_MS}={}){
+  constructor(file,fetch,onChange,{intervalMs=INTERVAL_MS,homeAutoRefresh=true}={}){
     this.file=file;
     this.fetch=fetch;
     this.onChange=onChange;
     this.intervalMs=intervalMs;
+    this.homeAutoRefresh=homeAutoRefresh;
     this.snapshot=null;
     this.source=null;
     this.enabled=false;
@@ -34,7 +35,7 @@ class SlackLaterFeed {
   state(){
     return {
       ...(this.snapshot??{items:SAMPLE_ITEMS,updatedAt:this.sampleUpdatedAt,hasMore:false}),
-      sample:!this.snapshot,configured:Boolean(this.source),enabled:this.enabled,
+      homeAutoRefresh:this.homeAutoRefresh,sample:!this.snapshot,configured:Boolean(this.source),enabled:this.enabled,
       busy:Boolean(this.pending),error:this.error??null,intervalMs:this.intervalMs
     };
   }
@@ -58,9 +59,14 @@ class SlackLaterFeed {
   start(){this.running=true;this.schedule();}
   stop(){this.running=false;clearTimeout(this.timer);}
   pause(value){this.paused=value;this.schedule();}
+  setHomeAutoRefresh(enabled){
+    this.homeAutoRefresh=enabled;
+    this.schedule();
+    this.publish();
+  }
   schedule(){
     clearTimeout(this.timer);
-    if(this.running&&this.enabled&&this.source&&!this.pending&&!this.paused){
+    if(this.running&&this.homeAutoRefresh&&this.enabled&&this.source&&!this.pending&&!this.paused){
       this.timer=setTimeout(()=>this.refresh().catch(()=>{}),this.intervalMs);
     }
   }

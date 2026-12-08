@@ -56,7 +56,7 @@ export default function SlackLater({visible,Icon,onClose,onOpen,onTask}){
    </div>
    <p className="slack-later-status" role="status">
     {feed?.sample?'サンプルデータ':feed?.busy?'Slackから取得中…':feed?.updatedAt?`最終更新 ${new Date(feed.updatedAt).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}`:feed?'取得結果':'読み込み中…'}
-    {feed?.enabled&&` · ${feed.intervalMs/60000}分ごとに更新`}
+    {feed?.enabled&&feed.homeAutoRefresh&&` · ${feed.intervalMs/60000}分ごとに更新`}
    </p>
    {(error||feed?.error)&&<p className="slack-later-error" role="alert">{error||feed.error}</p>}
    {feed?.items.length>0&&<ul className="slack-later-items" aria-label="Laterの取得結果">

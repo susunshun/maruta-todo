@@ -145,3 +145,15 @@ test('refresh replaces a legacy unknown channel and retains the new name on part
   assert.equal(feed.state().items[0].channelName,'design');
   assert.equal(JSON.parse(fs.readFileSync(file)).snapshot.items[0].channelName,'design');
 });
+
+test('home switch gates the Later timer across manual refreshes and preserves the individual preference',async t=>{
+ let calls=0;
+ const {feed}=setup(t,async()=>{calls++;return result;},()=>{},{intervalMs:60000,homeAutoRefresh:false});
+ await feed.refresh({method:'command'});feed.start();
+ assert.equal(feed.state().enabled,true);assert.equal(feed.timer,undefined);
+ await feed.refresh();assert.equal(calls,2);assert.equal(feed.timer,undefined);
+ feed.setHomeAutoRefresh(true);assert.ok(feed.timer);
+ feed.setHomeAutoRefresh(false);assert.equal(feed.state().homeAutoRefresh,false);
+ feed.setEnabled(false);feed.setHomeAutoRefresh(true);
+ assert.equal(feed.state().enabled,false);
+});

@@ -97,7 +97,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     handle('skillApprovals',revision=>homePages.approvals(revision));
     handle('skillAnswer',(...args)=>homePages.answer(...args));
     handle('skillCancel',revision=>homePages.cancel(revision));
-    handle('homePageCheck',(id,force)=>homePages.check(id,force===true));
+    handle('homePageCheck',(id,force)=>force==='cached'?homePages.cache.get(id)??null:homePages.check(id,force===true));
     googleWorkspace=new GoogleWorkspace(null,store,{mcp});
     handle('googleState',()=>googleWorkspace.state());
     handle('googleMcpSetInstructions',input=>googleWorkspace.setMcpInstructions(input));
@@ -170,6 +170,12 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     let draftClient=null;
     slackLater=new SlackLaterFeed(path.join(dataDir,'slack-later.json'),fetchLater,snapshot=>{
       if(window&&!window.isDestroyed())window.webContents.send('michi:slack-later',laterView(snapshot));
+    },{homeAutoRefresh:store.settings().homeAutoRefresh!==false});
+    handle('setHomeAutoRefresh',enabled=>{
+      if(typeof enabled!=='boolean')throw new Error('自動更新の設定値が不正です。');
+      store.setSettings({homeAutoRefresh:enabled});
+      slackLater.setHomeAutoRefresh(enabled);
+      return laterView(slackLater.state());
     });
     handle('slackLaterState',()=>laterView(slackLater.state()));
     const homeSuggestions=new HomeSuggestions({store,later:slackLater,raindrop:()=>raindropWorkspace.aiContext(),clientFactory:()=>new CodexClient({cwd,executable:store.settings().codexPath||discoverCodex()})});
@@ -230,13 +236,13 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
       readHistory:orca.summary,settings:()=>store.settings(),
       clientFactory:()=>new CodexClient({cwd,executable:store.settings().codexPath||discoverCodex()})
     }));
-    handle('orcaLaunch',async(taskId,worktreeId)=>{
+    handle('orcaLaunch',async(taskId,target)=>{
       const task=store.task(taskId);
       if(!task||task.deleted)throw new Error('タスクが見つかりません。');
       if(launchingTasks.has(taskId))throw new Error('このTodoのセッションを開始中です。');
       launchingTasks.add(taskId);
       try{
-        const id=await orca.launch(task,worktreeId);
+        const id=await orca.launch(task,target);
         try{return store.setOrcaSession(taskId,id,task.title);}
         catch{throw new Error('セッションは開始済みです。紐付け用ID: orca_session_id:'+id);}
       }finally{launchingTasks.delete(taskId);}
