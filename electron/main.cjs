@@ -294,8 +294,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     handle('importConfirm',token=>{if(chat.active)throw new Error('AI相談が終わってからインポートしてください。');return importer.confirm(token);});
     createWindow();
     if (process.platform === 'darwin' && app.isPackaged) {
-      const {updateRepository} = require('../package.json');
-      if (updateRepository) require('./app-updates.cjs').installAppUpdates(updateRepository);
+      if (require('../package.json').sparkleUpdates) require('./app-updates.cjs').installAppUpdates();
     }
     inboxTimer=setInterval(()=>{
       try{

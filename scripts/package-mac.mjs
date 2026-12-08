@@ -6,12 +6,11 @@ const require=createRequire(import.meta.url);
 if(process.platform!=='darwin')throw new Error('Macで実行してください。');
 const metadata=JSON.parse(fs.readFileSync('package.json','utf8'));
 const distribution = process.argv.includes('--release');
-const profile = process.env.MARUTA_NOTARY_PROFILE;
 const updateRepository = distribution ? (process.env.MARUTA_PUBLIC_UPDATE_REPO ?? 'susunshun/maruta-todo') : undefined;
 if (distribution && (!/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(updateRepository ?? '') || ['.', '..'].includes(updateRepository.split('/')[1]))) {
   throw new Error('MARUTA_PUBLIC_UPDATE_REPO に公開配布先を owner/repo 形式で指定してください。');
 }
-if (distribution && !profile) throw new Error('MARUTA_NOTARY_PROFILE に notarytool のキーチェーンプロファイル名を指定してください。');
+
 const {loadRaindropClient}=require('../electron/raindrop-auth.cjs');
 const raindropClient=loadRaindropClient({directory:path.resolve('electron')});
 const electronBinary=require('electron');
@@ -25,7 +24,7 @@ for(const name of ['electron','dist'])fs.cpSync(name,path.join(appDir,name),{rec
 if(raindropClient)fs.writeFileSync(path.join(appDir,'electron/raindrop-oauth-client.json'),JSON.stringify(raindropClient),{mode:0o600});
 const sqlRoot=path.dirname(path.dirname(require.resolve('sql.js')));
 fs.cpSync(sqlRoot,path.join(appDir,'node_modules/sql.js'),{recursive:true});
-fs.writeFileSync(path.join(appDir,'package.json'),JSON.stringify({name:metadata.name,version:metadata.version,main:'electron/main.cjs',updateRepository}));
+fs.writeFileSync(path.join(appDir,'package.json'),JSON.stringify({name:metadata.name,version:metadata.version,main:'electron/main.cjs',sparkleUpdates:distribution}));
 fs.renameSync(path.join(target,'Contents/MacOS/Electron'),path.join(target,'Contents/MacOS/Maruta'));
 fs.copyFileSync('assets/Maruta.icns',path.join(target,'Contents/Resources/Maruta.icns'));
 const info=path.join(target,'Contents/Info.plist');
@@ -36,29 +35,24 @@ if (distribution) {
   const zip = base + '.zip';
   const dmg = base + '.dmg';
   if ([zip, dmg].some(file => fs.existsSync(file))) throw new Error('同名の配布ファイルがすでに存在します。');
-  // osx-sign selects the Developer ID Application identity and signs nested code first.
-  run('npm', ['exec', '--yes', '--package=@electron/osx-sign@2.7.2', '--', 'electron-osx-sign', target]);
-  run('/usr/bin/codesign', ['--verify', '--deep', '--strict', target]);
-  const temp = fs.mkdtempSync(path.resolve('release', '.notarize-'));
+  const temp = fs.mkdtempSync(path.resolve('release', '.sparkle-'));
   try {
-    const archive = file => run('/usr/bin/ditto', ['-c', '-k', '--keepParent', target, file]);
-    const notarize = file => run('/usr/bin/xcrun', ['notarytool', 'submit', file, '--keychain-profile', profile, '--wait']);
-    const staple = file => run('/usr/bin/xcrun', ['stapler', 'staple', file]);
-    const submission = path.join(temp, 'submission.zip');
-    archive(submission);
-    notarize(submission);
-    staple(target);
-    run('/usr/sbin/spctl', ['--assess', '--type', 'execute', target]);
+    const {prepareSparkle, generateFeed} = await import('./sparkle.mjs');
+    const tools = prepareSparkle({temp, target, appDir, info, updateRepository});
+    run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', target]);
+    run('/usr/bin/codesign', ['--verify', '--deep', '--strict', target]);
+    const archives = path.join(temp, 'archives');
+    fs.mkdirSync(archives);
+    const update = path.join(archives, path.basename(zip));
+    run('/usr/bin/ditto', ['-c', '-k', '--keepParent', target, update]);
+    const feed = generateFeed({tools, archives, updateRepository, version: metadata.version});
     const disk = path.join(temp, 'installer.dmg');
     const contents = path.join(temp, 'installer');
     fs.mkdirSync(contents);
     run('/usr/bin/ditto', [target, path.join(contents, path.basename(target))]);
     fs.symlinkSync('/Applications', path.join(contents, 'Applications'));
     run('/usr/bin/hdiutil', ['create', '-volname', 'Maruta TODO', '-srcfolder', contents, '-format', 'UDZO', disk]);
-    notarize(disk);
-    staple(disk);
-    const update = path.join(temp, 'update.zip');
-    archive(update);
+    fs.renameSync(feed, path.join('release', path.basename(feed)));
     fs.renameSync(update, zip);
     fs.renameSync(disk, dmg);
   } finally {

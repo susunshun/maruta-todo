@@ -15,7 +15,7 @@ Apple Silicon Mac 向けの更新対応版は、[Maruta TODO の GitHub Releases
 
 アプリにはサンプルTODOが3件あります。アーカイブしたタスクは変更履歴から戻せます。
 
-アプリ内更新は Developer ID 署名・公証済みの更新対応版から利用できます。初回だけ DMG または ZIP から同じ場所のアプリを入れ替えてください。起動時に新版を確認し、ダウンロード後に「再起動して更新」か「あとで」を選べます。「Maruta TODO」メニューから手動でも確認できます。利用者は GitHub アカウントや GitHub CLI を用意せずに更新できます。
+v0.17.0 からアプリ内更新を利用できます。初回だけ DMG または ZIP からアプリを同じ場所に入れ替え、ディスクイメージの外で起動してください。以降は「Maruta TODO」→「アップデートを確認…」で更新できます。Sparkle は定期的に新版を確認し、インストールと再起動の前に案内を表示します。GitHub ログインは不要です。配布版は Apple の公証を受けていないため、初回起動時に macOS が警告を表示する場合があります。
 
 ## タスクのメモからAIへの依頼書を作る
 
@@ -431,9 +431,9 @@ macOSでのビルドにはSwiftコンパイラ（Xcode Command Line Tools）が�
 
 ## Mac の更新対応版を配布する
 
-1. `package.json` のバージョンを最新の正式リリースより大きい `X.Y.Z` にします。配布用 Mac のキーチェーンに Developer ID Application 証明書と秘密鍵を用意し、`xcrun notarytool store-credentials maruta-notary` で公証用資格情報を登録します。
-2. `MARUTA_NOTARY_PROFILE=maruta-notary npm run release:mac` を実行します。更新先の既定値は `susunshun/maruta-todo` です。別の公開リポジトリから配布する場合だけ、ビルド時に `MARUTA_PUBLIC_UPDATE_REPO=owner/repo` を指定します。公開するアプリに同梱する OAuth クライアント設定も配布前に確認してください。
-3. 生成された `release/Maruta-TODO-vX.Y.Z-mac-arm64.zip` と同名の DMG を、指定したリポジトリの `vX.Y.Z` タグの GitHub Release に添付します。対応する CPU ごとにビルドし、必要なファイルを揃えてから正式版として公開します。ZIP は自動更新、DMG は初回インストールに使います。配布版は毎回同じ開発元の署名で作成してください。
-4. 初回の動作確認では、テスト用配布先で署名済みの旧版にタスクを保存し、次の版の公開後にメニューから確認します。「あとで」の後にもメニューから再起動できること、再起動後のバージョンと既存タスクを確認します。旧形式の `Michi Data` を使う場合は同じ親フォルダにアプリを設置して確認します。
+1. 配布用 Mac のログインキーチェーンには、Sparkle のアカウント `maruta-todo-release` で作成した Ed25519 署名鍵を使います。`scripts/sparkle.mjs` に対応する公開鍵を固定しています。別の Mac に移行するときは、元の鍵を Sparkle の `generate_keys` で安全にバックアップ・復元してください。鍵を失うと、この鍵を信頼している既存版には更新を配信できません。
+2. `package.json` のバージョンを上げて `npm run release:mac` を実行します。Sparkle SDK と Node-API ヘッダはビルド時に取得してチェックサムを照合します。更新先は `susunshun/maruta-todo` です。別の公開リポジトリを使う場合は `MARUTA_PUBLIC_UPDATE_REPO=owner/repo` を指定します。
+3. `release/` に生成された DMG、ZIP、`appcast-mac-arm64.xml` を同じ GitHub Release の下書きに添付します。フィードには ZIP のバージョン別 URL と署名が入っています。ファイル名と内容を保ったまま、`vX.Y.Z` タグの最新の正式リリースとして公開します。
+4. 配布後は `releases/latest/download/appcast-mac-arm64.xml` と、フィード内の ZIP が匿名で取得できることを確認します。更新時には Sparkle がフィードと ZIP の署名を検証します。
 
-`npm run package:mac` は従来の開発用 ad-hoc 署名のアプリを生成します。更新機能は `release:mac` で作成した配布版で有効になります。
+開発用は `npm run package:mac` で作成できます。自動更新は `release:mac` のビルドに含まれます。
