@@ -6,7 +6,7 @@ Electron + React + SQLite + Codex app-serverで、TODOを管理しながらAIに
 
 ## すぐに使う
 
-Apple Silicon Mac向けの配布ZIPは [GitHub Releases](https://github.com/susunshun/maruta-todo/releases/latest) からダウンロードできます。
+Apple Silicon Mac 向けの更新対応版は、[Maruta TODO の GitHub Releases](https://github.com/susunshun/maruta-todo/releases/latest) から入手します。
 
 1. 配布ZIPを展開し、`Maruta TODO.app` を「アプリケーション」などに移して開きます。Apple Silicon（M1以降・arm64）、macOS 13以降用です。
 2. 中央の入力欄からタスクを追加します。タスク名をクリックすると、詳細・サブタスク・そのタスク専用のAI相談を同じ画面で開けます。メモ・期限・見積時間・優先度も編集できます。
@@ -15,7 +15,7 @@ Apple Silicon Mac向けの配布ZIPは [GitHub Releases](https://github.com/susu
 
 アプリにはサンプルTODOが3件あります。アーカイブしたタスクは変更履歴から戻せます。
 
-このビルドは開発用のad-hoc署名です。Developer IDによる署名・Appleの公証、Mac App Store配布はしていません。別のMacや社内の管理ポリシーによって起動が制限される場合があります。その場合は社内の配布・承認手順に従ってください。別のMac実機での起動は未検証です。ソースからの開発起動も可能です。
+アプリ内更新は Developer ID 署名・公証済みの更新対応版から利用できます。初回だけ DMG または ZIP から同じ場所のアプリを入れ替えてください。起動時に新版を確認し、ダウンロード後に「再起動して更新」か「あとで」を選べます。「Maruta TODO」メニューから手動でも確認できます。利用者は GitHub アカウントや GitHub CLI を用意せずに更新できます。
 
 ## タスクのメモからAIへの依頼書を作る
 
@@ -428,3 +428,12 @@ Reading Listからタスクを作成すると、Reading Listの参照IDと元の
 「プロジェクト管理」の上にある「Petsを表示」をオンにするとデスクトップに犬が現れます。ドラッグで移動でき、クリックするとOrcaのセッション一覧が開きます。Orcaの作業中は銀色のドット犬がジャンプし、いつもの犬は前足を上げて喜びます。待機中は銀色のドット犬がジャンプGIFの先頭コマで静止し、いつもの犬はまばたきします。macOSの「視差効果を減らす」がオンのときは静止します。吹き出しの目に斜線のアイコンで犬を隠せます。犬を右クリックするか、メニューバーのPetsアイコンから非表示・終了を選べます。「Petsを選ぶ」から、いつもの犬と写真をもとにした銀色のドット犬を切り替えられます。選択は次回起動にも引き継がれます。PetsはTODOを閉じた後も動作します。
 
 macOSでのビルドにはSwiftコンパイラ（Xcode Command Line Tools）が必要です。ビルド時に `native/pets` のSwiftコードと画像からコンパニオンを作成し、配布アプリに同梱します。
+
+## Mac の更新対応版を配布する
+
+1. `package.json` のバージョンを最新の正式リリースより大きい `X.Y.Z` にします。配布用 Mac のキーチェーンに Developer ID Application 証明書と秘密鍵を用意し、`xcrun notarytool store-credentials maruta-notary` で公証用資格情報を登録します。
+2. `MARUTA_NOTARY_PROFILE=maruta-notary npm run release:mac` を実行します。更新先の既定値は `susunshun/maruta-todo` です。別の公開リポジトリから配布する場合だけ、ビルド時に `MARUTA_PUBLIC_UPDATE_REPO=owner/repo` を指定します。公開するアプリに同梱する OAuth クライアント設定も配布前に確認してください。
+3. 生成された `release/Maruta-TODO-vX.Y.Z-mac-arm64.zip` と同名の DMG を、指定したリポジトリの `vX.Y.Z` タグの GitHub Release に添付します。対応する CPU ごとにビルドし、必要なファイルを揃えてから正式版として公開します。ZIP は自動更新、DMG は初回インストールに使います。配布版は毎回同じ開発元の署名で作成してください。
+4. 初回の動作確認では、テスト用配布先で署名済みの旧版にタスクを保存し、次の版の公開後にメニューから確認します。「あとで」の後にもメニューから再起動できること、再起動後のバージョンと既存タスクを確認します。旧形式の `Michi Data` を使う場合は同じ親フォルダにアプリを設置して確認します。
+
+`npm run package:mac` は従来の開発用 ad-hoc 署名のアプリを生成します。更新機能は `release:mac` で作成した配布版で有効になります。

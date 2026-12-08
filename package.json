@@ -1,6 +1,6 @@
 {
   "name": "maruta-todo",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "description": "MacでCodexに相談しながらタスクを整理するTODOプロトタイプ",
   "private": true,
   "main": "electron/main.cjs",
@@ -10,7 +10,8 @@
     "test": "node --test test/*.test.cjs",
     "package:mac": "npm run build && node scripts/package-mac.mjs",
     "setup:electron": "install-electron",
-    "check:codex": "node scripts/check-codex.cjs"
+    "check:codex": "node scripts/check-codex.cjs",
+    "release:mac": "npm run build && node scripts/package-mac.mjs --release"
   },
   "dependencies": {
     "react": "19.3.1",
