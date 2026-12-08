@@ -11,6 +11,15 @@ function loadRaindropClient({directory=__dirname,env=process.env}={}){
  if(!fs.existsSync(file)&&!env.MARUTA_RAINDROP_OAUTH_CLIENT_FILE)return null;
  try{if(fs.statSync(file).size>10000)throw new Error();return validateClient(JSON.parse(fs.readFileSync(file,'utf8')));}catch{throw new Error('アプリ側のRaindropログイン設定を読み取れません。');}
 }
+function connectionError(error,signal){
+ const code=String(error?.message??'').match(/\bnet::(ERR_[A-Z0-9_]+)\b/)?.[1];
+ let detail='ネットワークを確認してください。';
+ if(signal.aborted||code?.includes('TIMED_OUT'))detail='応答がタイムアウトしました。';
+ else if(code?.includes('CERT_')||code?.includes('SSL_'))detail='安全な接続を確立できません。証明書の設定を確認してください。';
+ else if(code?.includes('PROXY')||code?.includes('TUNNEL'))detail='Mac のプロキシ設定を確認してください。';
+ else if(code==='ERR_NAME_NOT_RESOLVED')detail='Raindrop のホスト名を解決できません。DNS 設定を確認してください。';
+ return new Error('Raindropに接続できません。'+detail+(code?' ('+code+')':''));
+}
 class RaindropAuth{
  constructor(directory,{safeStorage,openExternal,client=null,fetch:request=globalThis.fetch,clock=Date.now,timeoutMs=180000}={}){
   this.file=path.join(directory,'raindrop-credentials.enc');this.safeStorage=safeStorage;this.openExternal=openExternal;this.client=client;this.fetch=request;this.clock=clock;this.timeoutMs=timeoutMs;this.generation=0;
@@ -21,7 +30,8 @@ class RaindropAuth{
  status(){return {configured:Boolean(this.client),connected:Boolean(this.session?.account),account:this.session?.account??null,connecting:Boolean(this.pending),error:this.loadError??''};}
  save(session){this.available();const temp=this.file+'.'+randomUUID()+'.tmp';try{fs.writeFileSync(temp,this.safeStorage.encryptString(JSON.stringify(session)),{mode:0o600,flag:'wx'});fs.renameSync(temp,this.file);this.session=session;this.loadError='';}finally{fs.rmSync(temp,{force:true});}}
  async json(url,options={}){
-  let response;try{response=await this.fetch(url,{...options,redirect:'error',signal:options.signal??AbortSignal.timeout(25000)});}catch{throw new Error('Raindropに接続できません。ネットワークを確認してください。');}
+  const signal=options.signal??AbortSignal.timeout(25000);
+  let response;try{response=await this.fetch(url,{...options,redirect:'error',signal});}catch(error){throw connectionError(error,signal);}
   if(Number(response.headers?.get('content-length'))>4000000)throw new Error('Raindropの応答が大きすぎます。検索条件を絞ってください。');
   let data;try{const raw=await response.text();if(raw.length>4000000)throw new Error();data=JSON.parse(raw);}catch{throw new Error('Raindropの応答を読み取れませんでした。');}
   if(!response.ok||data.result===false||data.error){const reauth=response.status===401||['invalid_grant','invalid_refresh_token','bad_refresh_token'].includes(data.error);const error=new Error(reauth?'Raindropに再接続してください。':response.status===429?'Raindropの取得制限中です。しばらく待って更新してください。':response.status===403?'Raindropへのアクセスが許可されていません。再接続してください。':'Raindropからデータを取得できませんでした。');error.status=response.status;error.reauth=reauth;throw error;}

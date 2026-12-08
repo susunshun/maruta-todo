@@ -14,7 +14,7 @@ const {safePermalink}=require('./slack.cjs');
 const {SlackLaterFeed}=require('./slack-later.cjs');
 const {SlackDiagnostics}=require('./slack-diagnostics.cjs');
 const {fetchSlackWithInstructions,fetchSlackWithCommand}=require('./slack-instructions.cjs');
-const {app,BrowserWindow,ipcMain,dialog,session,shell,clipboard,powerMonitor,safeStorage}=require('electron');
+const {app,BrowserWindow,ipcMain,dialog,net,session,shell,clipboard,powerMonitor,safeStorage}=require('electron');
 const {BackupService}=require('./backups.cjs');
 const {JsonImportService}=require('./json-import-service.cjs');
 const path=require('node:path');
@@ -114,7 +114,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     handle('googleImportTask',input=>googleWorkspace.importTask(input));
     let raindropClient=null,raindropClientError='';
     try{raindropClient=loadRaindropClient();}catch(e){raindropClientError=e.message;}
-    const raindropAuth=new RaindropAuth(dataDir,{safeStorage,client:raindropClient,openExternal:url=>shell.openExternal(url)});
+    const raindropAuth=new RaindropAuth(dataDir,{safeStorage,fetch:(url,options)=>net.fetch(url,{...options,credentials:'omit'}),client:raindropClient,openExternal:url=>shell.openExternal(url)});
     if(raindropClientError)raindropAuth.loadError=raindropClientError;
     const raindropWorkspace=new RaindropWorkspace(raindropAuth,store);
     const articleSummaries=new ArticleSummaries({workspace:raindropWorkspace,store,directory:dataDir,safeStorage,clientFactory:()=>new CodexClient({cwd,executable:store.settings().codexPath||discoverCodex()}),onChange:state=>{if(window&&!window.isDestroyed())window.webContents.send('michi:raindrop-summary',state);}});

@@ -108,3 +108,13 @@ test('personal token is validated before replacing a session and survives restar
  restored.disconnect();
  assert.equal(restored.status().connected,false);
 });
+
+test('personal token connection reports a proxy error without exposing credentials',async t=>{
+ const auth=new RaindropAuth(directory(t),{safeStorage:secure,fetch:async()=>{
+  throw new Error('net::ERR_PROXY_CONNECTION_FAILED private-request-detail');
+ }});
+ await assert.rejects(auth.connectPersonal('example-personal-token'),error=>
+  error.message.includes('プロキシ')&&error.message.includes('ERR_PROXY_CONNECTION_FAILED')&&
+  !error.message.includes('private-request-detail')&&!error.message.includes('example-personal-token'));
+ assert.equal(auth.status().connected,false);
+});
