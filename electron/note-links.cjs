@@ -3,7 +3,7 @@ function safeLink(value){
  if(typeof value!=='string'||!/^https?:\/\//i.test(value))return null;
  try{const url=new URL(value);return url.hostname?url.href:null;}catch{return null;}
 }
-function linkParts(text){
+function linkParts(text,{preserveHref=false}={}){
  const parts=[];
  const pattern=/\[((?:\\.|[^\]\\])*)\]\((https?:\/\/[^\s]*)\)|https?:\/\/[^\s<>「」『』【】。 、]+/gi;
  let end=0;
@@ -13,7 +13,7 @@ function linkParts(text){
   const href=safeLink(url);
   if(!href)continue;
   if(match.index>end)parts.push({text:text.slice(end,match.index)});
-  parts.push({text:label.replace(/\\([\\\[\]])/g,'$1'),href});end=match.index+raw.length;
+  parts.push({text:label.replace(/\\([\\\[\]])/g,'$1'),href:preserveHref?url:href});end=match.index+raw.length;
  }
  if(end<text.length)parts.push({text:text.slice(end)});
  return parts;

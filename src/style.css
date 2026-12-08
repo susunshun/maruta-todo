@@ -667,3 +667,16 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .home-feed-heading button{white-space:nowrap}
 .home-feed-heading h2{min-width:0}
 .home-suggestions .home-feed-heading{flex-wrap:wrap}
+
+.task-refinement {border-top:1px solid var(--line,#ddd);margin-top:12px;padding-top:12px;font-size:13px}
+.task-refinement summary {cursor:pointer;font-weight:600;padding:5px 0}
+.task-refinement p,.brief-question small {line-height:1.6}
+.brief-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
+.brief-actions h3 {margin:0 auto 0 0}
+.task-refinement fieldset {margin:12px 0;padding:10px;border:1px solid var(--line,#ddd);border-radius:8px;min-width:0}
+.brief-question label,.brief-question small {display:block}
+.brief-question textarea,.brief-editor {width:100%;box-sizing:border-box;resize:vertical;font:inherit;margin-top:5px}
+.brief-editor {min-height:260px;font-family:monospace}
+.brief-preview {max-height:440px;overflow:auto;padding:12px;border:1px solid var(--line,#ddd);border-radius:8px;overflow-wrap:anywhere}
+.brief-preview p {white-space:pre-wrap;margin:5px 0}
+.brief-preview h3,.brief-preview h4 {margin:12px 0 4px}

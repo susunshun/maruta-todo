@@ -20,6 +20,7 @@ class Store {
     store.db.run(`PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),parent_id TEXT REFERENCES tasks(id),title TEXT NOT NULL,notes TEXT NOT NULL DEFAULT '',due_date TEXT,estimate_minutes INTEGER,priority TEXT NOT NULL DEFAULT 'normal',status TEXT NOT NULL DEFAULT 'todo',version INTEGER NOT NULL DEFAULT 1,deleted INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS task_refinements(task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,payload TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS orca_sessions(task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,session_id TEXT NOT NULL,title TEXT NOT NULL,PRIMARY KEY(task_id,session_id));
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,mode TEXT NOT NULL,thread_id TEXT,scope_task_id TEXT NOT NULL DEFAULT '',UNIQUE(project_id,mode,scope_task_id));

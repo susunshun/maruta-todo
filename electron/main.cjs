@@ -2,6 +2,7 @@
 const {GoogleWorkspace}=require('./google-workspace.cjs');
 const {RaindropAuth,loadRaindropClient}=require('./raindrop-auth.cjs');
 const {RaindropWorkspace}=require('./raindrop-workspace.cjs');
+const {TaskRefinement}=require('./task-refinement.cjs');
 const {ArticleSummaries}=require('./article-summaries.cjs');
 const {ReadingList}=require('./reading-list.cjs');
 const orca=require('./orca.cjs');
@@ -215,6 +216,13 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     handle('slackList',()=>slackLater.refresh({method:'mcp'}));
 
     handle('state',projectId=>state(projectId));
+    const refinements=new TaskRefinement(store,()=>new CodexClient({cwd,executable:store.settings().codexPath||discoverCodex()}));
+    handle('refinementCopy',markdown=>{text(markdown,'依頼書',80000);clipboard.writeText(markdown);});
+    handle('refinementLoad',id=>refinements.load(id));
+    handle('refinementGenerate',(...args)=>refinements.generate(...args));
+    handle('refinementSave',(...args)=>refinements.save(...args));
+    handle('refinementCancel',id=>refinements.cancel(id));
+    app.once('before-quit',()=>{for(const id of refinements.jobs.keys())refinements.cancel(id);});
     handle('taskState',(projectId,taskId)=>{if(typeof taskId!=='string'||!taskId)throw new Error('タスクを指定してください。');return state(projectId,taskId);});
     const launchingTasks=new Set();
     handle('orcaWorkspaces',()=>orca.workspaces());
