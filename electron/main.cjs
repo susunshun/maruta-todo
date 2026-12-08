@@ -119,7 +119,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     const raindropWorkspace=new RaindropWorkspace(raindropAuth,store);
     const articleSummaries=new ArticleSummaries({workspace:raindropWorkspace,store,directory:dataDir,safeStorage,clientFactory:()=>new CodexClient({cwd,executable:store.settings().codexPath||discoverCodex()}),onChange:state=>{if(window&&!window.isDestroyed())window.webContents.send('michi:raindrop-summary',state);}});
     handle('raindropState',()=>raindropWorkspace.state());
-    handle('raindropConnect',async()=>{articleSummaries.cancel();const old=raindropAuth.status().account?.id;await raindropAuth.connect();if(old&&old!==raindropAuth.status().account?.id)articleSummaries.forget(old);raindropWorkspace.reset();return raindropWorkspace.initialize();});
+    handle('raindropConnect',async(token)=>{articleSummaries.cancel();const old=raindropAuth.status().account?.id;if(token===undefined)await raindropAuth.connect();else await raindropAuth.connectPersonal(token);if(old&&old!==raindropAuth.status().account?.id)articleSummaries.forget(old);raindropWorkspace.reset();return raindropWorkspace.initialize();});
     handle('raindropCancelConnect',()=>{raindropAuth.cancel();return true;});
     handle('raindropDisconnect',()=>{articleSummaries.forget(raindropAuth.status().account?.id);raindropWorkspace.reset();raindropAuth.disconnect();return raindropWorkspace.state();});
     handle('raindropRefresh',()=>raindropWorkspace.initialize());

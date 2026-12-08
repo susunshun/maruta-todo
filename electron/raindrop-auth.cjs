@@ -14,10 +14,11 @@ function loadRaindropClient({directory=__dirname,env=process.env}={}){
 class RaindropAuth{
  constructor(directory,{safeStorage,openExternal,client=null,fetch:request=globalThis.fetch,clock=Date.now,timeoutMs=180000}={}){
   this.file=path.join(directory,'raindrop-credentials.enc');this.safeStorage=safeStorage;this.openExternal=openExternal;this.client=client;this.fetch=request;this.clock=clock;this.timeoutMs=timeoutMs;this.generation=0;
-  try{if(fs.existsSync(this.file)){this.available();const session=JSON.parse(safeStorage.decryptString(fs.readFileSync(this.file)));if(client&&session.clientId===client.clientId&&session.account?.id&&session.refreshToken)this.session=session;}}catch{this.loadError='Raindropの接続情報を読み取れません。再接続してください。';}
+  try{if(fs.existsSync(this.file)){this.available();const session=JSON.parse(safeStorage.decryptString(fs.readFileSync(this.file)));if(session.account?.id && (session.kind==='personal' ? Boolean(session.accessToken) : client&&session.clientId===client.clientId&&session.refreshToken))this.session=session;
+   else if(session.refreshToken)this.loadError='接続方法が変わりました。Raindrop の個人用 Test token を入力してください。';}}catch{this.loadError='Raindropの接続情報を読み取れません。再接続してください。';}
  }
  available(){if(!this.safeStorage?.isEncryptionAvailable())throw new Error('macOSのキーチェーンを利用できる状態で接続してください。');}
- status(){return {configured:Boolean(this.client),connected:Boolean(this.session?.refreshToken),account:this.session?.account??null,connecting:Boolean(this.pending),error:this.loadError??''};}
+ status(){return {configured:Boolean(this.client),connected:Boolean(this.session?.account),account:this.session?.account??null,connecting:Boolean(this.pending),error:this.loadError??''};}
  save(session){this.available();const temp=this.file+'.'+randomUUID()+'.tmp';try{fs.writeFileSync(temp,this.safeStorage.encryptString(JSON.stringify(session)),{mode:0o600,flag:'wx'});fs.renameSync(temp,this.file);this.session=session;this.loadError='';}finally{fs.rmSync(temp,{force:true});}}
  async json(url,options={}){
   let response;try{response=await this.fetch(url,{...options,redirect:'error',signal:options.signal??AbortSignal.timeout(25000)});}catch{throw new Error('Raindropに接続できません。ネットワークを確認してください。');}
@@ -27,6 +28,17 @@ class RaindropAuth{
   return data;
  }
  tokenRequest(fields){return this.json('https://api.raindrop.io/v1/oauth/access_token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:this.client.clientId,client_secret:this.client.clientSecret,...fields})});}
+ async connectPersonal(value){
+  const token=typeof value==='string'?value.trim():'';
+  if(!/^[!-~]{1,4096}$/.test(token))throw new Error('Raindrop の Test token を確認してください。');
+  this.available();this.cancel();
+  const generation=this.generation;
+  const profile=await this.json('https://api.raindrop.io/rest/v1/user',{headers:{Authorization:'Bearer '+token}});
+  if(!Number.isSafeInteger(profile.user?._id)||profile.user._id<=0)throw new Error('Raindropアカウントを確認できませんでした。');
+  if(generation!==this.generation)throw new Error('Raindropへの接続はキャンセルされました。');
+  this.save({kind:'personal',accessToken:token,account:{id:String(profile.user._id),name:String(profile.user.fullName??'Raindrop').slice(0,200),email:String(profile.user.email??'').slice(0,300)}});
+  return this.status();
+ }
  connect(){
   if(this.pending)return this.pending;
   if(!this.client)throw new Error('このビルドにはRaindropの共通ログイン設定がありません。');
@@ -64,7 +76,8 @@ class RaindropAuth{
  }
  cancel(){++this.generation;this.cancelLogin?.();}
  async accessToken(force=false){
-  const current=this.session;if(!current?.refreshToken)throw new Error('Raindropに接続してください。');
+  const current=this.session;if(current?.kind==='personal')return current.accessToken;
+  if(!current?.refreshToken)throw new Error('Raindropに接続してください。');
   if(!force&&current.accessToken&&current.expiresAt>this.clock()+60000)return current.accessToken;
   if(this.refreshing)return this.refreshing;
   const pending=(async()=>{const tokens=await this.tokenRequest({grant_type:'refresh_token',refresh_token:current.refreshToken});if(this.session!==current)throw new Error('Raindropの接続が変更されました。');if(!tokens.access_token)throw new Error('Raindropに再接続してください。');this.save({...current,accessToken:tokens.access_token,refreshToken:tokens.refresh_token??current.refreshToken,expiresAt:this.clock()+Math.max(60,Number(tokens.expires_in)||1209600)*1000});return tokens.access_token;})().finally(()=>{if(this.refreshing===pending)this.refreshing=null;});this.refreshing=pending;return pending;
@@ -73,7 +86,7 @@ class RaindropAuth{
   // Only read endpoints are exposed; caller-provided URLs can never receive credentials.
   if(typeof resource!=='string'||!/^\/(?:collections(?:\/childrens)?|tags\/(?:0|-1|\d+)|raindrops\/(?:0|-1|\d+)|raindrop\/\d+)(?:\?[^#]*)?$/.test(resource))throw new Error('許可されていないRaindrop操作です。');
   const url='https://api.raindrop.io/rest/v1'+resource;
-  let token=await this.accessToken();try{return await this.json(url,{headers:{Authorization:'Bearer '+token}});}catch(e){if(e.status!==401)throw e;token=await this.accessToken(true);return this.json(url,{headers:{Authorization:'Bearer '+token}});}
+  let token=await this.accessToken();try{return await this.json(url,{headers:{Authorization:'Bearer '+token}});}catch(e){if(e.status!==401||this.session?.kind==='personal')throw e;token=await this.accessToken(true);return this.json(url,{headers:{Authorization:'Bearer '+token}});}
  }
  disconnect(){this.cancel();this.session=null;this.loadError='';fs.rmSync(this.file,{force:true});return this.status();}
 }

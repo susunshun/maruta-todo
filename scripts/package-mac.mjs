@@ -11,8 +11,6 @@ if (distribution && (!/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(updateRepository ?
   throw new Error('MARUTA_PUBLIC_UPDATE_REPO に公開配布先を owner/repo 形式で指定してください。');
 }
 
-const {loadRaindropClient}=require('../electron/raindrop-auth.cjs');
-const raindropClient=loadRaindropClient({directory:path.resolve('electron')});
 const electronBinary=require('electron');
 const sourceBundle=path.resolve(electronBinary,'../../..');
 const target=path.resolve('release/Maruta TODO.app');
@@ -20,8 +18,16 @@ if(fs.existsSync(target))throw new Error('release/Maruta TODO.app がすでに�
 fs.mkdirSync('release',{recursive:true});fs.cpSync(sourceBundle,target,{recursive:true,verbatimSymlinks:true});
 const appDir=path.join(target,'Contents/Resources/app');fs.mkdirSync(appDir,{recursive:true});
 fs.copyFileSync('THIRD-PARTY-NOTICES.txt',path.join(appDir,'THIRD-PARTY-NOTICES.txt'));
-for(const name of ['electron','dist'])fs.cpSync(name,path.join(appDir,name),{recursive:true,filter:file=>path.basename(file)!=='google-oauth-client.json'});
-if(raindropClient)fs.writeFileSync(path.join(appDir,'electron/raindrop-oauth-client.json'),JSON.stringify(raindropClient),{mode:0o600});
+// Only ship executable application sources from electron/. Local credentials live alongside them during development.
+fs.mkdirSync(path.join(appDir,'electron'));
+for (const entry of fs.readdirSync('electron', {withFileTypes:true})) {
+  if (entry.isFile() && /\.(cjs|sh)$/.test(entry.name)) {
+    fs.copyFileSync(path.join('electron',entry.name),path.join(appDir,'electron',entry.name));
+  }
+}
+for (const name of ['app.js','app.css','index.html','maruta-log.svg','Maruta Pets.app']) {
+  fs.cpSync(path.join('dist',name),path.join(appDir,'dist',name),{recursive:true});
+}
 const sqlRoot=path.dirname(path.dirname(require.resolve('sql.js')));
 fs.cpSync(sqlRoot,path.join(appDir,'node_modules/sql.js'),{recursive:true});
 fs.writeFileSync(path.join(appDir,'package.json'),JSON.stringify({name:metadata.name,version:metadata.version,main:'electron/main.cjs',sparkleUpdates:distribution}));

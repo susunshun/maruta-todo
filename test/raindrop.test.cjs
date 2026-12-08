@@ -88,3 +88,23 @@ test('bookmark metadata stays plain text and only safe original links can be ope
  assert.equal(normalizeBookmark({...raw,title:'<script>alert(1)</script>'}).title,'<script>alert(1)</script>');
  assert.equal(normalizeBookmark({_id:'123'}),null);
 });
+
+test('personal token is validated before replacing a session and survives restart without OAuth configuration',async t=>{
+ const dir=directory(t);
+ const token='example-personal-token';
+ const auth=new RaindropAuth(dir,{safeStorage:secure,fetch:async(url,{headers})=>{
+  assert.equal(url,'https://api.raindrop.io/rest/v1/user');
+  return headers.Authorization==='Bearer '+token?json({user:{_id:42,fullName:'Test'}}):json({},401);
+ }});
+ await auth.connectPersonal(token);
+ const saved=fs.readFileSync(auth.file);
+ assert(!saved.includes(token));
+ assert(!JSON.stringify(auth.status()).includes(token));
+ await assert.rejects(auth.connectPersonal('invalid'),/再接続/);
+ assert.deepEqual(fs.readFileSync(auth.file),saved);
+ const restored=new RaindropAuth(dir,{safeStorage:secure});
+ assert.equal(restored.status().account.id,'42');
+ assert.equal(await restored.accessToken(),token);
+ restored.disconnect();
+ assert.equal(restored.status().connected,false);
+});
