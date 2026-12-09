@@ -683,30 +683,64 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .home-refresh-switch{display:inline-flex;align-items:center;gap:6px;padding:5px 8px;color:var(--secondary);font-size:11px}
 .home-refresh-switch[aria-checked=true] .pets-switch{background:#557da4;justify-content:flex-end}
 
-.main-panel.secretary{display:flex;flex-direction:column;min-height:0;overflow:auto}
+.main-panel.secretary{display:flex;flex-direction:column;min-height:0;overflow:auto;container-type:inline-size}
 .secretary-header{flex:none;display:flex;align-items:center;justify-content:space-between;gap:16px}
-.secretary-header h1{margin:0 0 3px;font-size:var(--page-title-size,22px)}
-.secretary>fieldset,.secretary>.secretary-conversation{width:min(100%,900px);padding:20px clamp(18px,3vw,40px);margin:0 auto}
-.secretary>.secretary-conversation{flex:1;min-height:0;display:flex;flex-direction:column}
-.secretary-conversation>.secretary-feed{flex:1;min-height:0;max-height:none}
-.secretary>fieldset{flex:none}
-.secretary fieldset{border:0;min-width:0;display:grid;gap:12px}
+.secretary-header h1{margin:0;font-size:var(--page-title-size,22px)}
+.secretary-workspace{
+ display:grid;grid-template-columns:minmax(145px,22fr) minmax(0,50fr) minmax(240px,31fr);
+ flex:1 1 0;min-height:0;align-items:stretch;
+ color:#233b59
+}
+.secretary-inbox,.secretary-detail{min-width:0;overflow:auto;padding:16px}
+.secretary-inbox{background:#eef4fcaa;border-right:1px solid #d8e4f1}
+.secretary-detail{background:#ffffffa8;overscroll-behavior:contain}
+.secretary-pane-header{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:12px}
+.secretary-pane-header h2{margin:0;font-size:15px;overflow-wrap:anywhere;color:#28486c}
+.secretary-state{
+ display:inline-block;padding:2px 6px;border-radius:5px;background:#e6effa;color:#33567e;
+ white-space:nowrap;font-size:10px;font-weight:600
+}
+.secretary-state.attention{background:#fff0d7;color:#754800}
+.secretary-new-request{width:100%;margin-bottom:8px}
+.secretary-requests{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+.secretary-requests button,.secretary-resource{width:100%;border:1px solid #d6e2ef;background:#fff;text-align:left;border-radius:8px;padding:8px 9px;display:grid;justify-items:start;gap:4px;overflow-wrap:anywhere;color:#25466b}
+.secretary-requests button:hover,.secretary-resource:hover{background:#f0f6ff}
+.secretary-requests button[aria-pressed=true]{background:#e6f0fd;border-color:#87a8ce}
+.secretary-requests small,.secretary-resource small{font-size:10px;color:#4b6685}
+.secretary-requests strong,.secretary-resource strong{font-size:12px;max-width:100%}
+.secretary-related{background:#edf4fc;padding:9px;border-radius:8px}
+.secretary-related-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;align-items:start}
+.secretary-linked-sessions{display:grid;gap:5px;min-width:0}
+.secretary fieldset{border:0;padding:0;margin:0;min-width:0;display:grid;gap:12px}
 .secretary label{display:grid;gap:5px;font-weight:600}
-.secretary textarea,.secretary select{width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:inherit}
+.secretary textarea,.secretary select{width:100%;min-width:0;padding:9px;border:1px solid #cfddec;border-radius:8px;background:var(--paper);color:inherit}
 .secretary textarea{resize:vertical;line-height:1.6}
 .secretary h3,.secretary p{margin:5px 0;overflow-wrap:anywhere}
-.secretary section,.secretary-question{padding:12px;background:var(--wash);border-radius:10px}
-.secretary form,.secretary section{display:grid;gap:8px}
+.secretary-detail section,.secretary-question{padding:12px;background:var(--wash);border-radius:10px}
+.secretary-question{background:#fff7e8;border:1px solid #efdfc2}
+.secretary form,.secretary-detail section{display:grid;gap:8px;min-width:0}
 .secretary form button{justify-self:start}
 .secretary summary{cursor:pointer;padding:5px 0}
 .secretary pre,.secretary-history li div{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 .secretary pre,.secretary-history{max-height:260px;overflow:auto}
 .secretary-history{padding-left:22px}
-.secretary-history small,.secretary header small{color:var(--muted)}
+.secretary-history small{color:var(--muted)}
 .secretary-actions{display:flex;gap:8px;flex-wrap:wrap}
 .secretary-error{color:#96352c}
-.secretary-conversation{display:grid;gap:12px;margin:12px 0}
-.secretary-feed{max-height:50vh;overflow:auto;display:flex;flex-direction:column;gap:14px;padding:4px}
+.secretary-conversation{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;min-width:0}
+.secretary-feed{flex:1 1 auto;min-height:84px;overflow:auto;display:flex;flex-direction:column;gap:14px;padding:4px;overscroll-behavior:contain}
+.secretary-feed>*{flex-shrink:0}
+@container(max-width:810px){
+ .secretary-workspace{grid-template-columns:minmax(128px,20fr) minmax(0,44fr) minmax(210px,33fr)}
+ .secretary-inbox,.secretary-detail{padding:10px}
+}
+@container(max-width:595px){
+ .secretary-workspace{grid-template-columns:1fr;flex:0 0 auto}
+ .secretary-inbox{border-inline:0;border-bottom:1px solid #d8e4f1}
+ .secretary-requests{display:flex;overflow-x:auto}
+ .secretary-requests li{flex:0 0 146px}
+ .secretary-feed{max-height:260px}
+}
 .secretary-message{max-width:88%;align-self:flex-start}
 .secretary-message.user{align-self:flex-end}
 .secretary-message small{display:block;color:var(--muted);margin-bottom:3px}
@@ -754,3 +788,30 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .task-detail .task-refinement .btn.primary{background:#465f89;color:white;border:0;border-radius:6px;box-shadow:none}
 .task-detail .refine-start{height:30px;padding:0 14px;font-weight:600}
 @media(min-width:1201px){.task-detail{width:min(1040px,78.8vw)}}
+
+.main-panel.secretary[hidden]{display:none}
+.secretary-archive{grid-template-columns:minmax(160px,25fr) minmax(0,75fr)}
+.secretary-session-layout{
+ display:grid;grid-template-columns:minmax(0,3fr) minmax(260px,2fr);
+ flex:1 1 0;min-height:0;color:#233b59
+}
+.secretary-consultation,.secretary-session-panel{min-width:0;padding:16px}
+.secretary-consultation{display:flex;flex-direction:column;background:#ffffff99;overflow:auto}
+.secretary-session-panel{background:#edf4fcbb;border-left:1px solid #d8e4f1;overflow:auto}
+.secretary-session{border:1px solid #d6e2ef;background:white;border-radius:8px;margin-bottom:8px;overflow:hidden}
+.secretary-session>summary{display:grid;gap:5px;padding:9px 10px;list-style:none}
+.secretary-session>summary::-webkit-details-marker{display:none}
+.secretary-session>summary strong{overflow-wrap:anywhere}
+.secretary-session>summary strong::after{content:" ›";color:#537595}
+.secretary-session[open]>summary{background:#eaf2fd;border-bottom:1px solid #d6e2ef}
+.secretary-session[open]>summary strong::after{content:" ﹀"}
+.secretary-session-meta{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#476583;font-size:11px}
+.secretary-session-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:11px;color:#476583}
+.secretary-session[open] .secretary-session-preview{display:none}
+.secretary-session-body{padding:9px 10px;display:grid;gap:5px}
+.secretary-reply-target{display:flex;align-items:center;gap:8px;color:#31577d;overflow-wrap:anywhere}
+@container(max-width:595px){
+ .secretary-archive,.secretary-session-layout{grid-template-columns:1fr}
+ .secretary-session-layout{flex:0 0 auto}
+ .secretary-session-panel{border-left:0;border-top:1px solid #d8e4f1}
+}

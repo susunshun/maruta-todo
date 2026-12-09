@@ -1,9 +1,58 @@
 import React, {useState, useEffect, useRef} from 'react';
-import SecretaryConversation from './SecretaryConversation.jsx';
+
+function RelatedWork({request, task, onOpenTask, revision}) {
+  const [links,setLinks]=useState(null);
+  const [places,setPlaces]=useState(null);
+  const [readError,setReadError]=useState('');
+  const [openError,setOpenError]=useState('');
+  const [opening,setOpening]=useState(false);
+  const {taskId,target,projectId,projectName,taskTitle}=request;
+  useEffect(()=>{
+    let live=true;
+    api.orcaLinks(taskId).then(rows=>{if(live){setLinks(rows);setReadError('');}})
+      .catch(e=>{if(live)setReadError(e.message);});
+    return ()=>{live=false;};
+  },[taskId,revision]);
+  const sessions=new Map((links??[]).map(link=>[link.id,link]));
+  for (const dispatch of request.dispatches) sessions.set(dispatch.target.id,dispatch.target);
+  if(target)sessions.set(target.id,target);
+  async function openSession(id,key){
+    if(opening)return;
+    setOpening(true);setOpenError('');
+    try {
+      const result=await api.orcaOpen(id,key);
+      setPlaces(result.places?{id,rows:result.places}:null);
+    } catch(e){setOpenError(e.message);}
+    finally{setOpening(false);}
+  }
+  return <div className="secretary-related">
+    <h3>関連情報</h3>
+    <div className="secretary-related-grid">
+      <button type="button" className="secretary-resource" onClick={()=>onOpenTask(taskId,projectId)}>
+        <small>Maruta Todo</small><strong>{task?.title || taskTitle}</strong><small>{projectName}</small>
+      </button>
+      <div className="secretary-linked-sessions">
+        {[...sessions.values()].map(session=><button type="button" className="secretary-resource"
+          key={session.id} disabled={opening} onClick={()=>openSession(session.id)}>
+          <small>Orca セッション <span aria-hidden="true">↗</span></small>
+          <strong>{session.title || session.id}</strong>{session.workspace&&<small>{session.workspace}</small>}
+        </button>)}
+        {!sessions.size&&!readError&&<p className="muted">{links?'Orcaセッションの紐付けはありません。':'関連セッションを確認中…'}</p>}
+      </div>
+    </div>
+    {places&&<div className="secretary-actions" aria-label="Orcaの作業場所">
+      {places.rows.length===0&&<p>現在開いている作業場所はありません。</p>}
+      {places.rows.map(place=><button type="button" className="btn small" key={place.key}
+        disabled={opening} onClick={()=>openSession(places.id,place.key)}>{[place.workspace,place.title].filter(Boolean).join(' / ')}</button>)}
+    </div>}
+    {(readError||openError)&&<p role="alert" className="secretary-error">{[readError,openError].filter(Boolean).join(' ')}</p>}
+  </div>;
+}
 
 const api = window.michi;
 const states = {
   draft: '下書き',
+  dispatching: '送信中',
   ready: '承認待ち',
   awaiting_clarification: '確認事項あり',
   dispatched: '送信済み・結果待ち',
@@ -16,8 +65,9 @@ const states = {
 const stamp = (value) => new Date(value).toLocaleString('ja-JP');
 const targetKey = (t) => JSON.stringify([t.workspaceId, t.id, t.kind]);
 
-export default function Secretary({project, taskId, tasks, settings, onChanged, onBack}) {
-  const [manage,setManage]=useState(false);
+const needsAttention = (row) => ['ready','awaiting_clarification','awaiting_worker_input','result_ready','unknown'].includes(row.state);
+const titleOf = (row) => row.original.split('\n')[0].slice(0,100);
+export default function Secretary({project, taskId, tasks, onChanged, onBack, onOpenTask, relatedRevision}) {
   const [rows, setRows] = useState([]),
     [selected, select] = useState(''),
     [mode, setMode] = useState('auto'),
@@ -30,39 +80,44 @@ export default function Secretary({project, taskId, tasks, settings, onChanged, 
     [preview, setPreview] = useState(null);
   const [linkedTask, linkTask] = useState(taskId || ''),
     [ready, setReady] = useState(false);
-  const [choosing, setChoosing] = useState(false);
-  const confirmed = useRef(false),
-    keepInput = useRef(false),
-    lock = useRef(false);
+  const lock = useRef(false),
+    inputRef = useRef(null),
+    formScroll = useRef(null);
   const r = rows.find((row) => row.id === selected),
     rev = r?.revisions.at(-1),
     question = r?.questions[0],
     obs = r?.observation;
   const destination = targets.find((t) => targetKey(t) === target);
-  const memory = 'maruta.secretary.active.' + project.id + '.' + (taskId || '');
+  const memory = 'maruta.secretary.inbox.' + (taskId || '');
+  const inbox = [...rows].sort((a,b) => Number(needsAttention(b)) - Number(needsAttention(a)));
+  const pending = inbox.filter(needsAttention).length;
+  async function openRelatedTask(id, projectId) {
+    try { await onOpenTask(id, projectId); }
+    catch(e){setError(e.message);}
+  }
   function choose(row) {
-    confirmed.current = !!row && keepInput.current;
-    setChoosing(false);
     select(row?.id || '');
     setMode(row?.mode || 'auto');
     setMarkdown(row?.revisions.at(-1)?.markdown || '');
     setTarget(row?.target ? targetKey(row.target) : '');
     setTargets([]);
     setPreview(null);
-    if (!keepInput.current) setDraft('');
-    keepInput.current = false;
+    setDraft('');
+    if (!row) linkTask(taskId || '');
+    if (formScroll.current) formScroll.current.scrollTop=0;
     setError('');
     localStorage.setItem(memory, row?.id || '');
   }
   useEffect(() => {
     let live = true;
     api
-      .secretaryList(project.id, taskId)
+      .secretaryList(null, taskId)
       .then((list) => {
         if (!live) return;
         setRows(list);
         const saved = localStorage.getItem(memory);
-        choose(list.find((row) => row.id === saved) || (saved === null ? list[0] : null));
+        const first = list.find(needsAttention) ?? list[0];
+        choose(list.find((row) => row.id === saved) || (saved === '' ? null : first));
         setReady(true);
       })
       .catch((e) => {
@@ -71,9 +126,10 @@ export default function Secretary({project, taskId, tasks, settings, onChanged, 
     return () => {
       live = false;
     };
-  }, [project.id, taskId]);
-  function accept(row) {
-    setRows((old) => [row, ...old.filter((item) => item.id !== row.id)]);
+  }, [taskId]);
+  function accept(row, context = r) {
+    const {projectId, projectName, taskTitle} = context ?? {};
+    setRows((old) => [{...row, projectId, projectName, taskTitle}, ...old.filter((item) => item.id !== row.id)]);
     select(row.id);
     localStorage.setItem(memory, row.id);
     setMode(row.mode);
@@ -91,7 +147,7 @@ export default function Secretary({project, taskId, tasks, settings, onChanged, 
     } catch (e) {
       setError(e.message);
       try {
-        setRows(await api.secretaryList(project.id, taskId));
+        setRows(await api.secretaryList(null, taskId));
       } catch {}
     } finally {
       lock.current = false;
@@ -99,37 +155,33 @@ export default function Secretary({project, taskId, tasks, settings, onChanged, 
     }
   }
   async function op(action, opts = {}, row = r) {
-    const updated = accept(await api.secretaryOperate(row.id, row.version, action, opts));
+    const updated = accept(await api.secretaryOperate(row.id, row.version, action, opts), row);
     if (action === 'dispatch' && updated.dispatches.at(-1)?.error) setError(updated.dispatches.at(-1).error);
     return updated;
   }
   async function submit() {
     if (!draft.trim()) return;
-    const intent = await api.secretaryIntent(project.id, taskId, selected, draft, confirmed.current);
-    if (intent.action === 'choose') {
-      keepInput.current = true;
-      setChoosing(true);
-      throw new Error('「相談する依頼」で進捗を確認したい対象を選択してください。');
-    }
-    if (intent.action === 'create') {
-      const row = accept(await api.secretaryCreate(project.id, linkedTask || null, draft, mode));
+    if (!r) {
+      const created = await api.secretaryCreate(project.id, linkedTask || null, draft, mode);
+      const row = {...created, projectId:project.id, projectName:project.name,
+        taskTitle:tasks.find(t=>t.id===linkedTask)?.title || titleOf(created)};
+      accept(row, row);
+      // A retry after refinement fails should continue with the saved request.
+      setDraft('');
       await onChanged();
       await op('refine', {mode}, row);
     } else {
-      const row = rows.find((x) => x.id === intent.id);
-      if (!row) throw new Error('対象の依頼を選び直してください。');
-      if (row.id !== selected) {
-        setTargets([]);
-        setTarget('');
-      }
-      if (intent.action === 'refresh') await op('refresh', {message: draft}, row);
-      else if (intent.action === 'finish') await op('refine', {mode, finish: true}, row);
-      else if (intent.action === 'answer' && row.questions.length)
-        await op('refine', {mode, answer: draft}, row);
-      else if (intent.action === 'follow') await op('follow', {markdown: draft}, row);
-      else await op('refine', {mode, message: draft === row.original ? undefined : draft}, row);
+      const intent = await api.secretaryIntent(r.projectId, r.taskId, r.id, draft, true);
+      if (intent.id && intent.id !== r.id) throw new Error('対象の依頼を選び直してください。');
+      if (intent.action === 'create' || intent.action === 'choose')
+        throw new Error('別件の依頼は「新しい依頼」から作成してください。');
+      if (intent.action === 'refresh') await op('refresh', {message: draft});
+      else if (intent.action === 'finish') await op('refine', {mode, finish: true});
+      else if (intent.action === 'answer' && r.questions.length)
+        await op('refine', {mode, answer: draft});
+      else if (intent.action === 'follow') await op('follow', {markdown: draft});
+      else await op('refine', {mode, message: draft === r.original ? undefined : draft});
     }
-    confirmed.current = false;
     setDraft('');
   }
   async function destinations() {
@@ -155,45 +207,39 @@ export default function Secretary({project, taskId, tasks, settings, onChanged, 
   }
   return (
     <main className="main-panel secretary" aria-label="秘書エージェント">
-        <header className="main-header secretary-header">
-          <div>
-            <h1>秘書エージェント</h1>
-            <small>
-              {manage ? project.name+' · '+(settings.mode === 'demo'?'依頼洗練デモ':'Codex') : 'Orca · 専用セッション'}
-            </small>
+      <header className="main-header secretary-header">
+        <h1>依頼・送信履歴</h1>
+        <button className="text-btn" onClick={onBack} disabled={busy}>秘書チャットに戻る</button>
+      </header>
+      <div className="secretary-workspace secretary-archive">
+        <aside className="secretary-inbox" aria-label="依頼の受信箱">
+          <div className="secretary-pane-header">
+            <h2>依頼の受信箱</h2>
+            {pending>0&&<span className="secretary-state attention">要確認 {pending}件</span>}
           </div>
-          <div className="secretary-actions">
-            <button className="btn small" disabled={busy} onClick={()=>setManage(value=>!value)}>{manage?'秘書との会話に戻る':'依頼・送信履歴を開く'}</button>
-            <button className="text-btn" onClick={onBack} disabled={busy}>戻る</button>
+          <button type="button" className="btn small secretary-new-request" disabled={busy||!ready}
+            aria-pressed={!r} onClick={()=>{choose(null);inputRef.current?.focus();}}>＋ 新しい依頼</button>
+          {inbox.length===0&&ready&&<p className="muted">依頼はまだありません。</p>}
+          <ul className="secretary-requests">
+            {inbox.map(row=><li key={row.id}><button type="button" disabled={busy||!ready} aria-pressed={row.id===selected}
+              onClick={()=>{if(row.id!==selected)choose(row);}}>
+              <span className={'secretary-state'+(needsAttention(row)?' attention':'')}>{states[row.state]}</span>
+              <strong>{titleOf(row)}</strong><small>{row.projectName}</small>
+            </button></li>)}
+          </ul>
+        </aside>
+        <div className="secretary-detail" ref={formScroll} role="region" aria-label="依頼の詳細">
+          <div className="secretary-pane-header">
+            <h2>{r?titleOf(r):'新しい依頼'}</h2>
+            {r&&<span className={'secretary-state'+(needsAttention(r)?' attention':'')}>{states[r.state]}</span>}
           </div>
-        </header>
-        {!manage&&<SecretaryConversation onRequest={message=>{choose(null);setDraft(message);setManage(true);}}/>}
-        {manage&&<fieldset disabled={busy || !ready}>
-          <label>
-            相談する依頼
-            <select value={selected} onChange={(e) => choose(rows.find((x) => x.id === e.target.value))}>
-              <option value="">新しい依頼</option>
-              {rows.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.original.slice(0, 70)} · {states[x.state]} · {x.id.slice(0, 8)}
-                </option>
-              ))}
-            </select>
-          </label>
-          {choosing && rows.length > 0 && (
-            <div className="secretary-actions">
-              {rows.map((x) => (
-                <button className="btn small" key={x.id} onClick={() => choose(x)}>
-                  {x.original.slice(0, 35)} · {x.id.slice(0, 8)}
-                </button>
-              ))}
-            </div>
-          )}
+          {!ready&&!error&&<p role="status">依頼を読み込んでいます…</p>}
+          <fieldset disabled={busy || !ready}>
           {!r && !taskId && (
             <label>
               紐付けるTodo
               <select value={linkedTask} onChange={(e) => linkTask(e.target.value)}>
-                <option value="">新規Todoを作成</option>
+                <option value="">{project.name}に新規Todoを作成</option>
                 {tasks.map((t) => (
                   <option value={t.id} key={t.id}>
                     {t.title}
@@ -202,40 +248,6 @@ export default function Secretary({project, taskId, tasks, settings, onChanged, 
               </select>
             </label>
           )}
-          {(r || taskId) && (
-            <p className="muted">Todo · {tasks.find((t) => t.id === (r?.taskId || taskId))?.title}</p>
-          )}
-          {r && (
-            <>
-              <h3>{r.original.slice(0, 100)}</h3>
-              <p>
-                {states[r.state]} {r.target && ' · ' + r.target.workspace + ' / ' + r.target.title}
-              </p>
-              <details>
-                <summary>対話・操作履歴（{r.history.length}）</summary>
-                <ol className="secretary-history">
-                  {r.history.map((h, i) => (
-                    <li key={i}>
-                      <small>
-                        {stamp(h.at)} · {h.role}
-                      </small>
-                      <div>{h.body}</div>
-                    </li>
-                  ))}
-                </ol>
-              </details>
-            </>
-          )}
-          <label>
-            洗練モード
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>
-              {['auto', 'quick', 'smart', 'deep'].map((m) => (
-                <option value={m} key={m}>
-                  {m[0].toUpperCase() + m.slice(1)}
-                </option>
-              ))}
-            </select>
-          </label>
           {r?.level && (
             <p className="muted">
               {r.level.toUpperCase()} · {r.reason}
@@ -243,7 +255,7 @@ export default function Secretary({project, taskId, tasks, settings, onChanged, 
           )}
           {question && (
             <div className="secretary-question">
-              <strong>{question.question}</strong>
+              <h3>あなたへの確認</h3><strong>{question.question}</strong>
               <p>{question.reason}</p>
               {question.options.map((o, i) => (
                 <button key={o} className="btn small" onClick={() => setDraft(o)}>
@@ -260,6 +272,11 @@ export default function Secretary({project, taskId, tasks, settings, onChanged, 
               </button>
             </div>
           )}
+          {obs?.question&&(
+            <div className="secretary-question">
+              <h3>担当者からの確認</h3><p>{obs.question}</p>
+            </div>
+          )}
           {obs && (
             <section>
               <h3>担当者の報告</h3>
@@ -270,11 +287,6 @@ export default function Secretary({project, taskId, tasks, settings, onChanged, 
                 {obs.summary || 'この依頼への報告はまだ確認できません。'}{' '}
                 {obs.activity && '直近の操作：' + obs.activity}
               </p>
-              {obs.question && (
-                <p>
-                  <b>確認事項</b> {obs.question}
-                </p>
-              )}
               {obs.artifacts.map((a, i) => (
                 <p key={i}>成果物（所在未確認） {a}</p>
               ))}
@@ -285,6 +297,23 @@ export default function Secretary({project, taskId, tasks, settings, onChanged, 
                 </details>
               )}
             </section>
+          )}
+          {r&&<RelatedWork key={r.id} request={r} task={tasks.find(t=>t.id===r.taskId)}
+            onOpenTask={openRelatedTask} revision={relatedRevision}/>}
+          {r&&(
+              <details>
+                <summary>対話・操作履歴（{r.history.length}）</summary>
+                <ol className="secretary-history">
+                  {r.history.map((h, i) => (
+                    <li key={i}>
+                      <small>
+                        {stamp(h.at)} · {h.role}
+                      </small>
+                      <div>{h.body}</div>
+                    </li>
+                  ))}
+                </ol>
+              </details>
           )}
           {r?.dispatches.length > 0 && (
             <div className="secretary-actions">
@@ -308,6 +337,28 @@ export default function Secretary({project, taskId, tasks, settings, onChanged, 
               )}
             </div>
           )}
+          {r?<details><summary>洗練モード</summary>
+          <label>
+            洗練モード
+            <select value={mode} onChange={(e) => setMode(e.target.value)}>
+              {['auto', 'quick', 'smart', 'deep'].map((m) => (
+                <option value={m} key={m}>
+                  {m[0].toUpperCase() + m.slice(1)}
+                </option>
+              ))}
+            </select>
+          </label>
+          </details>:(          <label>
+            洗練モード
+            <select value={mode} onChange={(e) => setMode(e.target.value)}>
+              {['auto', 'quick', 'smart', 'deep'].map((m) => (
+                <option value={m} key={m}>
+                  {m[0].toUpperCase() + m.slice(1)}
+                </option>
+              ))}
+            </select>
+          </label>
+)}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -315,22 +366,23 @@ export default function Secretary({project, taskId, tasks, settings, onChanged, 
             }}
           >
             <label>
-              {question ? '確認事項への回答' : '秘書に相談'}
+              {question || obs?.question ? 'この依頼の確認事項に回答' : r ? 'この依頼へのメッセージ' : '依頼内容'}
               <textarea
+                ref={inputRef}
                 rows="3"
                 maxLength={question ? 2000 : 10000}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 placeholder={
                   r
-                    ? 'さっきの件どうなった？／前の案を具体的にして'
+                    ? '例：進捗を確認したい／前の案を具体的にして'
                     : '例：先週の議事録から未解決事項を整理して'
                 }
               />
             </label>
             <button className="btn primary" disabled={!draft.trim()}>
               {' '}
-              {r ? '秘書に伝える' : '依頼を作成して洗練'}{' '}
+              {r ? 'この依頼に返信' : '依頼を作成して洗練'}{' '}
             </button>
           </form>
           {r && r.state !== 'unknown' && (
@@ -459,13 +511,15 @@ export default function Secretary({project, taskId, tasks, settings, onChanged, 
               )}
             </section>
           )}
-        </fieldset>}
+        </fieldset>
         {busy && <p role="status">処理中…</p>}
         {error && (
           <p role="alert" className="secretary-error">
             {error}
           </p>
         )}
+        </div>
+      </div>
     </main>
   );
 }

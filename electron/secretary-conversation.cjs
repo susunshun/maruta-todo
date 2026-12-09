@@ -7,6 +7,7 @@ const exec = promisify(require('node:child_process').execFile);
 const {query, sessionId} = require('./orca.cjs');
 const {secretaryOrca} = require('./secretary-orca.cjs');
 const {secretaryInput} = require('./secretary.cjs');
+const {messageMetadata,sessionPattern} = require('./secretary-sessions.cjs');
 
 const branch = 'maruta-secretary';
 const operatingGuide = fs.readFileSync(path.join(__dirname,'secretary-agent.md'),'utf8');
@@ -52,6 +53,17 @@ class SecretaryConversation {
     fs.writeFileSync(this.file+'.tmp',JSON.stringify(next),{mode:0o600});
     fs.renameSync(this.file+'.tmp',this.file);
     this.state=next;
+  }
+  trackSessions(entries) {
+    const current=this.state.trackedSessions || {};
+    const next={...current};
+    let changed=false;
+    for(const [id,updatedAt] of entries) {
+      if(id===this.state.id || !sessionPattern.test(id) || updatedAt<=(next[id]||0))continue;
+      next[id]=updatedAt;
+      changed=true;
+    }
+    if(changed)this.save({trackedSessions:next});
   }
   async connect() {
     if (!this.connecting) this.connecting=this.provision().finally(()=>{this.connecting=null;});
@@ -103,18 +115,30 @@ class SecretaryConversation {
     if (!id) return {messages:[],connected:false};
     const history=await this.history(id);
     const messages=[];
+    const discovered=[];
     let received=false;
     for (const e of history.entries) {
       if (e.kind!=='message'||!['user','assistant'].includes(e.role)||!e.text) continue;
       if (e.role==='user' && e.text.startsWith(launchTag+'\n')) continue;
       let body=e.text;
+      let replyTo;
+      if (e.role==='assistant') {
+        const metadata=messageMetadata(body);
+        for(const workerId of metadata.sessions)
+          if(!this.state.trackedSessions?.[workerId])discovered.push([workerId,1]);
+        body=metadata.text;
+      }
       if (e.role==='user') {
         const mail=body.match(/^──── From:[^\n]*\nSubject: (\[Maruta Chat [\w-]+\])\r?\n([\s\S]*)$/);
         if (!mail && body.startsWith('──── From:')) continue; // The secretary summarizes worker mail for the user.
-        if (mail) {body=mail[2].replace(/\n\[Reply: orca orchestration reply[^\n]*\]\n─+\s*$/,''); if(body.startsWith(todoPrefix+'\n') && body.includes(messageBoundary))body=body.slice(body.indexOf(messageBoundary)+messageBoundary.length); if(mail[1]===pending)received=true;}
+        if (mail) {body=mail[2].replace(/\n\[Reply: orca orchestration reply[^\n]*\]\n─+\s*$/,''); if(body.startsWith(todoPrefix+'\n') && body.includes(messageBoundary))body=body.slice(body.indexOf(messageBoundary)+messageBoundary.length); if(mail[1]===pending)received=true;
+          const scoped=body.match(/^\[Maruta 返信先 Orca: ([A-Za-z0-9_-]{1,200})\]\n/);
+          if(scoped){replyTo=scoped[1];body=body.slice(scoped[0].length);}
+        }
       }
-      messages.push({role:e.role,body});
+      if(body)messages.push({role:e.role,body,...(replyTo?{replyTo}:{})});
     }
+    this.trackSessions(discovered);
     if (pending && received && this.state.pending===pending) this.save({pending:null});
     return {connected:true,id,messages,state:history.state||'unknown',pending:this.state.pending||null, reconcile:!!this.state.pending && (this.state.uncertain || Date.now()-(this.state.sentAt||0)>60000)};
   }
@@ -139,8 +163,12 @@ class SecretaryConversation {
     this.save({senderPane:terminal.paneKey});
     return terminal.handle;
   }
-  async send(value) {
+  async send(value, replyTo=null) {
     const message=secretaryInput(value,10000);
+    if(replyTo!=null && (!sessionPattern.test(replyTo)||!Object.hasOwn(this.state.trackedSessions||{},replyTo)))
+      throw new Error('返信先のセッションを確認できません。');
+    const scope=replyTo?'[Maruta 返信先 Orca: '+replyTo+']\n':'';
+
     if (!this.state.id || this.sending || this.state.pending) throw new Error('秘書の接続・前回の送信状況を確認してください。');
     this.sending=true;
     try {
@@ -150,7 +178,7 @@ class SecretaryConversation {
       const from=await this.sender();
       this.save({pending:tag,sentAt:Date.now(),uncertain:false});
       try {
-        await this.adapter.send(to,tag,this.todoGuide+message,from);
+        await this.adapter.send(to,tag,this.todoGuide+scope+message,from);
       } catch(e) {
         if (e.notSent) this.save({pending:null});
         else this.save({uncertain:true});

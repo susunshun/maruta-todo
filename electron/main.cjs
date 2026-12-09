@@ -230,10 +230,12 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
     handle('state',projectId=>state(projectId));
     const refinements=new TaskRefinement(store,(skillCwd)=>new CodexClient({cwd:skillCwd??cwd,executable:store.settings().codexPath||discoverCodex()}));
     const conversation=new (require('./secretary-conversation.cjs').SecretaryConversation)(dataDir);
+    const secretarySessions=new (require('./secretary-sessions.cjs').SecretarySessions)(conversation,store);
+    handle('secretarySessions',()=>secretarySessions.read());
     handle('secretaryConnect',()=>conversation.connect());
     handle('secretaryRead',()=>conversation.read());
     handle('secretaryAcknowledge',tag=>conversation.acknowledge(tag));
-    handle('secretaryTalk',message=>conversation.send(message));
+    handle('secretaryTalk',(message,replyTo)=>conversation.send(message,replyTo));
     const secretary=new Secretary(store,refinements,safeStorage);
     handle('secretaryList',(project,task)=>secretary.list(project,task));
     handle('secretaryCreate',(project,task,message,mode)=>secretary.create(project,task,message,mode));

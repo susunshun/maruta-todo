@@ -73,13 +73,17 @@ class Secretary {
     return r;
   }
   list(projectId, taskId) {
-    this.store.project(projectId);
+    if (projectId != null) this.store.project(projectId);
     return this.store
       .all(
-        'SELECT r.payload FROM secretary_requests r JOIN tasks t ON t.id=r.task_id WHERE t.project_id=? AND t.deleted=0 AND (? IS NULL OR t.id=?) ORDER BY r.rowid DESC',
-        [projectId, taskId ?? null, taskId ?? null]
+        `SELECT r.payload, t.project_id AS projectId, p.name AS projectName, t.title AS taskTitle
+        FROM secretary_requests r JOIN tasks t ON t.id=r.task_id
+        JOIN projects p ON p.id=t.project_id
+        WHERE (? IS NULL OR t.project_id=?) AND t.deleted=0 AND (? IS NULL OR t.id=?)
+        ORDER BY r.rowid DESC`,
+        [projectId ?? null, projectId ?? null, taskId ?? null, taskId ?? null]
       )
-      .map((row) => this.decode(row));
+      .map(({payload, ...task}) => ({...this.decode({payload}), ...task}));
   }
   get(id) {
     const row = this.store.one('SELECT payload FROM secretary_requests WHERE id=?', [id]);
