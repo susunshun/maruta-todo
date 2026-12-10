@@ -5,14 +5,41 @@ import ChatMarkdown from './ChatMarkdown.jsx';
 
 const api=window.michi;
 const states={
-  working:'作業中',blocked:'入力待ち',waiting:'待機中',idle:'待機中',done:'応答終了',
-  question:'回答待ち',completed:'完了報告あり',failed:'失敗',unknown:'状態不明'
+  working:'作業中',blocked:'停止中',waiting:'待機中',idle:'待機中',done:'待機中',
+  failed:'失敗',unknown:'状態不明'
 };
+const actions={answer:'回答待ち',approval:'承認待ち',review:'レビュー待ち',unblock:'対応が必要'};
+const resultHistoryKey='maruta.secretary.readResults';
 const date=new Intl.DateTimeFormat('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 
-function SessionCard({session,onReply,onOpenTask}) {
+function loadReadResults(){
+  try {return new Map(JSON.parse(localStorage.getItem(resultHistoryKey))??[]);}
+  catch {return new Map();}
+}
+
+function groupByWorktree(sessions) {
+  // The API orders sessions by most recent update, so each group's first session also ranks its group.
+  const groups=new Map();
+  for(const session of sessions){
+    const key=session.worktreeId || '';
+    if(!groups.has(key)){
+      groups.set(key,{key,name:key&&session.workspace||'ワークツリー不明',repo:session.repo,sessions:[]});
+    }
+    groups.get(key).sessions.push(session);
+  }
+  return [...groups.values()];
+}
+
+function WorkingBadge({count}) {
+  return <span className="secretary-state secretary-working">作業中{count!=null&&' '+count+'件'}</span>;
+}
+
+function SessionCard({session,onReply,onOpenTask,resultRead,onReadResult}) {
   const [places,setPlaces]=useState(null),[error,setError]=useState(''),[opening,setOpening]=useState(false);
-  const {id,title,workspace,state,todos,report,question,artifact,updatedAt}=session;
+  const {id,title,workspace,state,todos,report,action,artifact,updatedAt}=session;
+  const label=action?.type==='result'?(resultRead?'結果あり':'新着結果'):actions[action?.type];
+  const requiresAction=Boolean(actions[action?.type]);
+  const unread=action?.type==='result'&&!resultRead;
   async function open(key) {
     if (opening) return;
     setError('');setOpening(true);
@@ -22,23 +49,29 @@ function SessionCard({session,onReply,onOpenTask}) {
     } catch(e){setError(e.message);}
     finally{setOpening(false);}
   }
-  return <details className="secretary-session">
+  return <details className="secretary-session" onToggle={event=>{
+    if(event.currentTarget.open&&unread)onReadResult(id,action.resultKey);
+  }}>
     <summary>
       <strong>{title}</strong>
+      {label&&<span className="secretary-next">
+        <span className={'secretary-state'+(requiresAction?' attention':unread?' fresh':'')}>{label}</span>
+        <span className="secretary-next-summary">{action.summary}</span>
+      </span>}
       <span className="secretary-session-meta">
-        <span className={'secretary-state'+(['question','blocked','failed'].includes(state)?' attention':'')}>{states[state]||state}</span>
+        {state==='working'?<WorkingBadge/>:<span className="secretary-runtime-state">{states[state]||states.unknown}</span>}
         <span>{updatedAt>1?'更新 '+date.format(updatedAt):'更新日時不明'}</span>
       </span>
-      {report&&<span className="secretary-session-preview">{report}</span>}
+      {!label&&report&&<span className="secretary-session-preview">{report}</span>}
     </summary>
     <div className="secretary-session-body">
       {workspace&&<small>{workspace}</small>}
       {report&&<ChatMarkdown body={report}/>}
-      {question&&<div className="secretary-question"><strong>あなたへの質問</strong><p>{question}</p></div>}
       {artifact&&<p><strong>成果物　</strong>{artifact}</p>}
       <div className="secretary-actions">
         <button className="btn small" disabled={opening} onClick={()=>open()}>Orcaで開く</button>
-        <button className="btn small" onClick={()=>onReply(id)}>{question?'このセッションに回答':'このセッションについて相談'}</button>
+        <button className="btn small" onClick={()=>onReply(id)}>{action?.type==='answer'?'このセッションに回答':'このセッションについて相談'}</button>
+        {unread&&<button className="text-btn" onClick={()=>onReadResult(id,action.resultKey)}>既読にする</button>}
       </div>
       {todos.length>0&&<div className="secretary-actions">{todos.map(todo=>
         <button className="text-btn" key={todo.id} onClick={async()=>{
@@ -56,16 +89,64 @@ function SessionCard({session,onReply,onOpenTask}) {
   </details>;
 }
 
+function WorktreeGroup({group,open,onToggle,onReply,onOpenTask,Icon,readResults,onReadResult}) {
+  const confirmations=group.sessions.filter(session=>actions[session.action?.type]).length;
+  const working=group.sessions.filter(session=>session.state==='working').length;
+  return <details className="secretary-worktree" open={open}>
+    <summary onClick={event=>{event.preventDefault();onToggle(group.key);}}>
+      <Icon name="folder" size={15}/>
+      <span className="secretary-worktree-name"><strong>{group.name}</strong>
+        {group.repo&&group.repo!==group.name&&<small>{group.repo}</small>}
+      </span>
+      <span className="secretary-worktree-counts">
+        {confirmations>0&&<span className="secretary-state attention">要対応 {confirmations}件</span>}
+        {working>0&&<WorkingBadge count={working}/>}
+        <small>{group.sessions.length}件</small>
+      </span>
+    </summary>
+    <div className="secretary-worktree-sessions">
+      {group.sessions.map(session=><SessionCard key={session.id} session={session}
+        onReply={onReply} onOpenTask={onOpenTask} onReadResult={onReadResult}
+        resultRead={readResults.get(session.id)===session.action?.resultKey}/>)}
+    </div>
+  </details>;
+}
+
 export default function SecretaryWorkspace(props) {
   const [sessions,setSessions]=useState([]),[status,setStatus]=useState('loading');
   const [archive,setArchive]=useState(false),[replyTo,setReplyTo]=useState(null);
   const [revision,refresh]=useState(0);
+  const [expanded,setExpanded]=useState(null);
+  const [readResults,setReadResults]=useState(loadReadResults);
+  const groups=groupByWorktree(sessions);
+  useEffect(()=>{
+    try{localStorage.setItem(resultHistoryKey,JSON.stringify([...readResults]));}catch{}
+  },[readResults]);
+  function markResultRead(id,key){
+    setReadResults(previous=>{
+      if(previous.get(id)===key)return previous;
+      const next=new Map(previous);
+      next.delete(id);
+      next.set(id,key);
+      if(next.size>500)next.delete(next.keys().next().value);
+      return next;
+    });
+  }
+  function toggleGroup(key){
+    setExpanded(previous=>{
+      const next=new Set(previous??[groups[0]?.key]);
+      if(next.has(key))next.delete(key);else next.add(key);
+      return next;
+    });
+  }
   useEffect(()=>{
     let live=true,timer;
     async function update(){
       try{
         const list=await api.secretarySessions();
-        if(live){setSessions(list);setStatus('ready');}
+        if(live){
+          setSessions(list);setStatus('ready');
+        }
       }catch(e){if(live)setStatus(e.message);}
       finally{if(live)timer=setTimeout(update,5000);}
     }
@@ -87,10 +168,11 @@ export default function SecretaryWorkspace(props) {
         </div>
         <aside className="secretary-session-panel" aria-label="Orca セッション">
           <header className="secretary-pane-header"><div>
-            <h2>Orca セッション</h2><small>ローカル · 更新が新しい順</small>
+            <h2>Orca セッション</h2><small>ワークツリー別 · 更新が新しい順</small>
           </div><button className="btn small" onClick={()=>refresh(n=>n+1)}>更新</button></header>
-          {sessions.map(session=><SessionCard key={session.id} session={session}
-            onReply={setReplyTo} onOpenTask={props.onOpenTask}/>)}
+          {groups.map((group,index)=><WorktreeGroup key={group.key} group={group} open={expanded?.has(group.key)??index===0}
+            onToggle={toggleGroup} onReply={setReplyTo} onOpenTask={props.onOpenTask} Icon={props.Icon}
+            readResults={readResults} onReadResult={markResultRead}/>)}
           {status==='loading'&&<p className="muted" role="status">セッションを確認中…</p>}
           {status==='ready'&&!sessions.length&&<p className="muted">表示できるOrcaセッションはありません。</p>}
           {status!=='ready'&&status!=='loading'&&<p className="secretary-error" role="alert">{status}</p>}

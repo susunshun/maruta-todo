@@ -15,15 +15,16 @@ const dataDir = resolveDataDir({
 });
 const tool = {
   name: 'add_task',
-  description: 'Queue a task for Maruta TODO on this Mac when the user asks to add it. It appears in the app once imported. Omit the project and lane unless specified by the user.',
+  description: 'Queue a task for Maruta TODO on this Mac. Set parentId to an existing Maruta Todo ID to add a subtask in the same project. The app imports the queued addition.',
   inputSchema: {
     type: 'object', required: ['title'], additionalProperties: false,
     properties: {
       title: {type: 'string', maxLength: 300},
       notes: {type: 'string', maxLength: 10000},
       epic: {type: 'string', maxLength: 80},
-      project: {type: 'string', description: 'Existing project name or ID. Defaults to the first project.'},
-      lane: {type: 'string', description: 'Existing lane name or ID. Defaults to the first unfinished lane.'}
+      parentId: {type: 'string', minLength: 1, maxLength: 100, description: 'Existing parent Todo ID when adding a subtask.'},
+      project: {type: 'string', description: 'Existing project name or ID. Defaults to the parent project for subtasks, or the first project for top-level tasks.'},
+      lane: {type: 'string', description: 'Top-level tasks only. Defaults to the first unfinished lane.'}
     }
   },
   annotations: {readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false}

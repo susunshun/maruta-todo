@@ -1,4 +1,6 @@
 'use strict';
+const {createHash}=require('node:crypto');
+const {classifySessionReport}=require('./secretary-attention.cjs');
 const {query} = require('./orca.cjs');
 const {redact} = require('./secretary.cjs');
 
@@ -41,8 +43,10 @@ function statusFromMail(mail) {
   const failed = mail.type === 'worker_done' && payload?.outcome === 'failed';
   return {
     report:redact((result || body).trim()).slice(0,600),
+    body,
+    id:mail.id,
     question:redact(question).slice(0,600),
-    result:success || (!!result && !/^(なし|不明|未完了|作業中)[。！]?$/.test(result)),
+    result:success,
     failed,
     artifact:redact(typeof payload?.reportPath==='string'?payload.reportPath:field('成果物')).slice(0,500),
   };
@@ -53,12 +57,39 @@ class SecretarySessions {
     this.conversation=conversation;
     this.store=store;
     this.request=request;
+    this.fullReports=new Map();
   }
 
   async read() {
     if (this.refreshing) return this.refreshing;
     this.refreshing=this.collect().finally(()=>{this.refreshing=null;});
     return this.refreshing;
+  }
+
+  async completePreviews(agents, visible, reports) {
+    for(const id of this.fullReports.keys()){
+      if(!visible.has(id))this.fullReports.delete(id);
+    }
+    const pending=[];
+    for(const id of visible){
+      const agent=agents.get(id);
+      const preview=agent?.lastAssistantMessage;
+      if(typeof preview!=='string'||preview.length<200||agent.state==='working'||reports.has(id))continue;
+      const version=JSON.stringify([agent.updatedAt,preview]);
+      const cached=this.fullReports.get(id);
+      if(cached?.version===version && (!cached.retryAt||Date.now()<cached.retryAt))continue;
+      pending.push({id,version,preview});
+    }
+    await Promise.all(pending.slice(0,6).map(async ({id,version,preview})=>{
+      let text=preview,retryAt;
+      try {
+        const history=await this.request(['agent','read',prefix+id,'--limit','12']);
+        const latest=history.entries.findLast(e=>e.kind==='message'&&e.role==='assistant');
+        if(history.orcaSessionId===id && latest?.text?.startsWith(preview))text=latest.text;
+        else retryAt=Date.now()+30000;
+      } catch {retryAt=Date.now()+30000;}
+      this.fullReports.set(id,{version,text,retryAt});
+    }));
   }
 
   async collect() {
@@ -134,22 +165,28 @@ class SecretarySessions {
       if(!todosBySession.has(sessionId))todosBySession.set(sessionId,[]);
       todosBySession.get(sessionId).push(todo);
     }
+    const currentReports = new Map([...reports].filter(([id,mail])=>mail.updatedAt>=(known.get(id)||0)-999));
+    await this.completePreviews(byId,visible,currentReports);
     return [...visible].map(id=>{
       const agent=byId.get(id);
-      const lastSent=known.get(id)||0;
-      const mail=reports.get(id);
-      const currentReport=mail && mail.updatedAt>=lastSent-999;
-      const todos=todosBySession.get(id)||[];
-      const state=agent?.state==='working'?'working':
-        currentReport&&mail.question?'question':
-        currentReport&&mail.failed?'failed':
-        currentReport&&mail.result?'completed':agent?.state || 'unknown';
+      const mail=currentReports.get(id);
+      const updatedAt=Math.max(time(agent?.updatedAt),reports.get(id)?.updatedAt||0,known.get(id)||0);
+      const preview=agent?.lastAssistantMessage||'';
+      const cached=this.fullReports.get(id);
+      const body=mail?.body || (cached?.version===JSON.stringify([agent?.updatedAt,preview])?cached.text:preview);
+      const state=agent?.state || (mail?'done':'unknown');
+      const action=state==='working'?null:classifySessionReport(body,{
+        question:mail?.question,blocked:state==='blocked',failed:mail?.failed||state==='failed',result:mail?.result
+      });
+      if(action?.type==='result'){
+        action.resultKey=createHash('sha256').update(JSON.stringify(mail?.id??[agent?.updatedAt,preview])).digest('hex');
+      }
       return {
-        id,title:agent?.title||id,workspace:agent?.workspace||'',state,todos,
-        updatedAt:Math.max(time(agent?.updatedAt),mail?.updatedAt||0,lastSent),
-        report:currentReport&&mail.report || redact(agent?.lastAssistantMessage || '').slice(0,500),
-        question:currentReport?mail.question:'',
-        artifact:currentReport?mail.artifact:'',
+        id,title:agent?.title||id,workspace:agent?.workspace||'',
+        worktreeId:agent?.worktreeId||'',repo:agent?.repo||'',state,action,updatedAt,
+        todos:todosBySession.get(id)||[],
+        report:mail?.report || redact(body).slice(0,700),
+        artifact:mail?.artifact||'',
       };
     }).sort((a,b)=>b.updatedAt-a.updatedAt || a.id.localeCompare(b.id));
   }

@@ -6,8 +6,10 @@ const {fields, text} = require('./validation.cjs');
 
 function validate(input) {
   const {title, notes, epic = ''} = fields(input);
+  const parentId = input.parentId === undefined ? undefined : text(input.parentId, '親タスクID', 100);
+  if (parentId && input.lane !== undefined) throw new Error('サブタスクにレーンは指定できません。');
   return {
-    title, notes, epic,
+    title, notes, epic, parentId,
     project: input.project === undefined ? undefined : text(input.project, 'プロジェクト', 100),
     lane: input.lane === undefined ? undefined : text(input.lane, 'レーン', 100)
   };
@@ -23,7 +25,10 @@ function validateUpdate(input) {
 }
 
 function enqueue(dataDir, input, operation='add') {
-  const task = operation==='update_status'?{operation,arguments:validateUpdate(input)}:validate(input);
+  const args = operation==='update_status'?validateUpdate(input):validate(input);
+  // Older versions ignore parentId on plain add requests. An envelope makes them reject these additions.
+  const task = operation==='update_status'?{operation,arguments:args}:
+    args.parentId?{operation:'add_subtask',arguments:args}:args;
   const inbox = path.join(dataDir, 'codex-inbox');
   fs.mkdirSync(inbox, {recursive: true, mode: 0o700});
   const requestId = randomUUID();
@@ -34,10 +39,20 @@ function enqueue(dataDir, input, operation='add') {
   } finally {
     fs.rmSync(temporary, {force: true});
   }
-  return {requestId, ...(task.arguments?{taskId:task.arguments.taskId}:{title:task.title}), status: 'queued'};
+  const target = operation==='update_status'?{taskId:args.taskId}:{title:args.title,parentId:args.parentId};
+  return {requestId, ...target, status: 'queued'};
 }
 
 function destination(store, input) {
+  if (input.parentId) {
+    const parent = store.task(input.parentId);
+    if (!parent || parent.deleted) throw new Error('親タスクが見つかりません。');
+    if (input.project && !store.one('SELECT id FROM projects WHERE id=? AND (id=? OR name=?)',
+      [parent.project_id, input.project, input.project])) {
+      throw new Error('指定されたプロジェクトが親タスクのプロジェクトと一致しません。');
+    }
+    return {projectId:parent.project_id};
+  }
   const projects = store.all('SELECT id,name FROM projects ORDER BY rowid');
   const matches = input.project ? projects.filter(p => p.name === input.project || p.id === input.project) : projects.slice(0, 1);
   if (matches.length !== 1) throw new Error('追加先のプロジェクトを特定できません。');
@@ -114,7 +129,8 @@ function drain(dataDir, store, report) {
       if (update) {
         input=statusPatch(store,body.arguments);
       } else {
-        const task=validate(body);
+        const task=validate(body.operation==='add_subtask'?body.arguments:body);
+        if (body.operation==='add_subtask' && !task.parentId) throw new Error('親タスクIDを指定してください。');
         input={...task,...destination(store,task)};
       }
     } catch (error) {

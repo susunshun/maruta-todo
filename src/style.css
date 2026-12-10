@@ -815,3 +815,45 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
  .secretary-session-layout{flex:0 0 auto}
  .secretary-session-panel{border-left:0;border-top:1px solid #d8e4f1}
 }
+
+.secretary-worktree{
+ margin-bottom:9px;border:1px solid #d2e1f2;border-radius:10px;
+ background:#f4f8ffd9;overflow:hidden
+}
+.secretary-worktree>summary{
+ display:flex;align-items:flex-start;gap:7px;list-style:none;
+ background:#e8f0fc;padding:9px 10px;color:#274870
+}
+.secretary-worktree>summary::-webkit-details-marker{display:none}
+.secretary-worktree>summary:hover{background:#dfeaf9}
+.secretary-worktree>summary:focus-visible{outline-offset:-3px}
+.secretary-worktree>summary>svg{margin-top:2px;flex:none;color:#54759e}
+.secretary-worktree>summary::after{
+ content:"";flex:none;width:6px;height:6px;margin:5px 2px 0 0;
+ border:solid #57799e;border-width:0 1px 1px 0;transform:rotate(-45deg)
+}
+.secretary-worktree[open]>summary::after{transform:rotate(45deg)}
+.secretary-worktree-name{flex:1;min-width:0;display:grid;gap:2px;overflow-wrap:anywhere}
+.secretary-worktree-name small,.secretary-worktree-counts>small{font-size:10px;color:#496483}
+.secretary-worktree-counts{display:flex;flex:0 1 auto;align-items:center;justify-content:flex-end;gap:4px;flex-wrap:wrap}
+.secretary-worktree-sessions{padding:7px}
+.secretary-worktree-sessions>.secretary-session:last-child{margin-bottom:0}
+.secretary-working{display:inline-flex;align-items:center;gap:6px;background:#deecfb;color:#234d7b}
+.secretary-working::before{
+ content:"";width:6px;height:6px;border-radius:50%;background:#326ea8;flex:none
+}
+@media(prefers-reduced-motion:no-preference){
+ .secretary-working::before{animation:secretary-working-pulse 1.9s ease-out infinite}
+}
+@keyframes secretary-working-pulse{
+ 0%,100%{box-shadow:0 0 0 0 #326ea800}
+ 22%{box-shadow:0 0 0 2px #326ea850}
+ 62%{box-shadow:0 0 0 4px #326ea800}
+}
+
+.secretary-next{display:flex;align-items:baseline;gap:6px;min-width:0}
+.secretary-next>.secretary-state{flex:none}
+.secretary-next-summary{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#395373;font-size:11px}
+.secretary-session[open] .secretary-next-summary{white-space:normal;overflow-wrap:anywhere}
+.secretary-state.fresh{background:#e3f0e8;color:#325b47}
+.secretary-runtime-state{font-size:10px;color:#536f90}

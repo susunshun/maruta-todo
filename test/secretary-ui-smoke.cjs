@@ -21,25 +21,33 @@ fs.writeFileSync(
   process.env.ORCA_CLI_COMMAND,
   `#!/usr/bin/env node
 const fs=require('node:fs'),args=process.argv.slice(2),file=process.env.SECRETARY_TEST_RECEIPT;
-const target={updatedAt:1000,orcaSessionId:'ui-1',worktreeId:'workspace-1',workspace:'UI検証',title:'検証用',state:'done',kind:'chat',agent:'codex'};
+const target={updatedAt:1000,orcaSessionId:'ui-1',worktreeId:'workspace-1',workspace:'UI検証',repo:'maruta-todo',title:'検証用',state:'done',kind:'chat',agent:'codex'};
 const existing={...target,title:'既存のターミナル',orcaSessionId:'existing-ui',kind:'terminal',agent:'claude',updatedAt:1500,lastAssistantMessage:'作業ログを確認しました。'};
+const reviewBody='進捗を共有します。'+'説明を追記しました。'.repeat(40)+'\\n対応：レビュー待ち：初稿のレイアウトを確認してください。';
 let result;
 switch(args.slice(0,2).join(' ')){
  case 'repo list':result={repos:[{id:'smoke-repo',path:require('path').join(process.env.MICHI_DATA_DIR,'Maruta Secretary')}]};break;
  case 'worktree list':result={worktrees:[{id:'smoke-work',repoId:'smoke-repo',branch:'maruta-secretary'}]};break;
  case 'agent launch':result={outcome:{kind:'structured',sessionId:'secretary-ui'}};break;
  case 'terminal create':result={terminal:{worktreeId:'smoke-work',paneKey:'t:l',handle:'term_fixture'}};break;
- case 'agent list':result={agents:[target,{...target,title:'別の担当',orcaSessionId:'worker-ui',updatedAt:fs.existsSync(file+'.newer')?Date.parse('2026-12-10T04:00:00Z'):2000},existing,
+ case 'agent list':result={agents:[target,{...target,title:'別の担当',orcaSessionId:'worker-ui',worktreeId:'workspace-2',workspace:'初回体験',repo:'maruta-guide',state:'working',updatedAt:fs.existsSync(file+'.newer')?Date.parse('2026-12-10T04:00:00Z'):2000},existing,
+  {...target,title:'別タスクの結果報告',orcaSessionId:'result-ui'},
+  {...target,title:'公開作業',orcaSessionId:'approval-ui',lastAssistantMessage:'対応：承認待ち：配布版を公開してよいか判断してください。'},
+  {...target,title:'画面の初稿',orcaSessionId:'review-ui',lastAssistantMessage:reviewBody.slice(0,200)},
+  {...target,title:'接続作業',orcaSessionId:'blocked-ui',state:'blocked',lastAssistantMessage:'エラーを解消するには、再ログインしてください。'},
   {...target,title:'別ホストのセッション',orcaSessionId:'remote-ui',hostId:'remote'},
   {...target,title:'秘書自身のセッション',orcaSessionId:'secretary-ui'}]};break;
  case 'orchestration inbox':result={messages:[
    {id:'msg-delegation',from_handle:'orca_session_id:secretary-ui',to_handle:'orca_session_id:ui-1',created_at:'2026-12-10T01:00:00Z'},
    {id:'msg-question',thread_id:'msg-delegation',from_handle:'orca_session_id:ui-1',to_handle:'orca_session_id:secretary-ui',created_at:'2026-12-10T02:00:00Z',type:'question',body:'確認相手は誰ですか？'},
+   {id:'msg-result-delegation',from_handle:'orca_session_id:secretary-ui',to_handle:'orca_session_id:result-ui',created_at:'2026-12-10T01:10:00Z'},
+   {id:fs.existsSync(file+'.newer')?'msg-new-result':'msg-result',thread_id:'msg-result-delegation',from_handle:'orca_session_id:result-ui',to_handle:'orca_session_id:secretary-ui',created_at:'2026-12-10T01:30:00Z',type:'status',body:fs.existsSync(file+'.newer')?'結果：修正版を保存しました。':'結果：成果物を保存しました。'},
    {id:'unrelated',from_handle:'orca_session_id:existing-ui',to_handle:'orca_session_id:secretary-ui',created_at:'2026-12-10T03:00:00Z',body:'関係のない報告'},
  ]};break;
  case 'agent show':if(args[2]==='orca_session_id:existing-ui'){result={orcaSessionId:'existing-ui',places:[existing]};break;}if(args[2]==='orca_session_id:secretary-ui'){result={orcaSessionId:'secretary-ui',places:[{kind:'chat',worktreeId:'smoke-work',state:'done'}]};break;}result={orcaSessionId:'ui-1',places:[target]};break;
  case 'orchestration send':if(args.includes('orca_session_id:secretary-ui')){fs.writeFileSync(file+'.chat',JSON.stringify(args));if(args[args.indexOf('--body')+1].includes('[Maruta 返信先 Orca: existing-ui]'))fs.writeFileSync(file+'.existing-chat',JSON.stringify(args));result={messageId:'chat-msg'};break;}fs.writeFileSync(file,JSON.stringify(args),{flag:'wx'});result={messageId:'receipt-ui'};break;
- case 'agent read':{if(args[2]==='orca_session_id:secretary-ui'){const entries=[];if(fs.existsSync(file+'.chat')){const a=JSON.parse(fs.readFileSync(file+'.chat'));entries.push({kind:'message',role:'user',text:'──── From: fixture\\nSubject: '+a[a.indexOf('--subject')+1]+'\\n'+a[a.indexOf('--body')+1]},{kind:'message',role:'assistant',text:${JSON.stringify(sample+"\n[Maruta Orca セッション: worker-ui]")}});}result={orcaSessionId:'secretary-ui',state:'done',entries};break;}const mail=JSON.parse(fs.readFileSync(file));result={orcaSessionId:'ui-1',entries:[{kind:'message',role:'user',text:mail[mail.indexOf('--body')+1]},{kind:'message',role:'assistant',text:'結果：議事録を整理しました。\\n成果物：notes.md'}]};break;}
+ case 'agent read':if(args[2]==='orca_session_id:review-ui'){result={orcaSessionId:'review-ui',entries:[{kind:'message',role:'assistant',text:reviewBody}]};break;}
+ {if(args[2]==='orca_session_id:secretary-ui'){const entries=[];if(fs.existsSync(file+'.chat')){const a=JSON.parse(fs.readFileSync(file+'.chat'));entries.push({kind:'message',role:'user',text:'──── From: fixture\\nSubject: '+a[a.indexOf('--subject')+1]+'\\n'+a[a.indexOf('--body')+1]},{kind:'message',role:'assistant',text:${JSON.stringify(sample+"\n[Maruta Orca セッション: worker-ui]")}});}result={orcaSessionId:'secretary-ui',state:'done',entries};break;}const mail=JSON.parse(fs.readFileSync(file));result={orcaSessionId:'ui-1',entries:[{kind:'message',role:'user',text:mail[mail.indexOf('--body')+1]},{kind:'message',role:'assistant',text:'結果：議事録を整理しました。\\n成果物：notes.md'}]};break;}
  default:process.exit(2);
 }
 console.log(JSON.stringify({ok:true,result}));
@@ -87,11 +95,39 @@ app.on('browser-window-created', (_event, win) => {
          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,value);
          field.dispatchEvent(new Event('input',{bubbles:true}));
        };
-       const sessions=await wait(()=>panel.querySelectorAll('.secretary-session').length===3&&[...panel.querySelectorAll('.secretary-session')]);
-       if(!sessions[0].textContent.includes('検証用')||!sessions[0].textContent.includes('回答待ち')||
+       const sessions=await wait(()=>panel.querySelectorAll('.secretary-session').length===7&&[...panel.querySelectorAll('.secretary-session')]);
+       const findSession=title=>[...document.querySelectorAll('.secretary-session')].find(card=>card.querySelector('summary strong').textContent===title);
+       const label=card=>card?.querySelector('.secretary-state')?.textContent;
+       if(!sessions[0].textContent.includes('検証用')||label(sessions[0])!=='回答待ち'||
+          label(sessions[1])!=='新着結果'||
           !sessions[2].textContent.includes('既存のターミナル')||!sessions[2].textContent.includes('作業ログを確認しました')||
+          sessions[2].querySelector('.secretary-runtime-state')?.textContent!=='待機中'||label(sessions[2])||
           panel.textContent.includes('関係のない報告')||panel.textContent.includes('秘書自身のセッション')||
           panel.textContent.includes('別ホストのセッション'))throw Error('Session visibility, attribution or update order mismatch');
+       const [latestWorktree,activeWorktree]=[...panel.querySelectorAll('.secretary-worktree')];
+       if(!latestWorktree.open||activeWorktree.open||latestWorktree.querySelectorAll('.secretary-session').length!==6||
+          !latestWorktree.querySelector('summary').textContent.includes('要対応 4件')||
+          !activeWorktree.querySelector('summary').textContent.includes('作業中 1件'))
+         throw Error('Incorrect worktree groups or activity counts: '+JSON.stringify([latestWorktree,activeWorktree].map(group=>[group.open,group.querySelector('summary').textContent,group.querySelectorAll('.secretary-session').length])));
+       for(const [title,badge,reason] of [
+          ['検証用','回答待ち','確認相手は誰ですか？'],
+          ['公開作業','承認待ち','配布版を公開してよいか判断してください。'],
+          ['画面の初稿','レビュー待ち','初稿のレイアウトを確認してください。'],
+          ['接続作業','対応が必要','エラーを解消するには、再ログインしてください。'],
+       ]){
+          const card=findSession(title);
+          if(label(card)!==badge||card.querySelector('.secretary-next-summary')?.textContent!==reason)throw Error('Incorrect action for '+title);
+       }
+       sessions[1].querySelector('summary').click();
+       await wait(()=>label(sessions[1])==='結果あり');
+       activeWorktree.querySelector('summary').click();
+       await wait(()=>activeWorktree.open);
+       const activeBadge=activeWorktree.querySelector('.secretary-session .secretary-working');
+       const expectedAnimation=matchMedia('(prefers-reduced-motion: reduce)').matches?'none':'secretary-working-pulse';
+       if(getComputedStyle(activeBadge,'::before').animationName!==expectedAnimation||
+          latestWorktree.querySelector('.secretary-working'))throw Error('Working animation used for the wrong state');
+       activeWorktree.querySelector('summary').click();
+       await wait(()=>!activeWorktree.open);
        updateText(chat,${JSON.stringify(sample)});
        await click('送信');
        async function verifyMarkdown() {
@@ -110,6 +146,7 @@ app.on('browser-window-created', (_event, win) => {
        await wait(()=>document.querySelector('main.google-home'));
        await click('秘書に相談');
        await verifyMarkdown();
+       await wait(()=>label(findSession('別タスクの結果報告'))==='結果あり');
        const otherProject=await window.michi.addProject('別プロジェクト');
        const other=await window.michi.addTask({projectId:otherProject,title:'別プロジェクトの関連Todo'});
        await window.michi.orcaLink(other.id,'ui-1');
@@ -119,6 +156,12 @@ app.on('browser-window-created', (_event, win) => {
        await click('秘書に相談');
        const composer=await wait(()=>document.querySelector('.secretary-consultation textarea'));
        const existingCard=await wait(()=>[...document.querySelectorAll('.secretary-session')].find(card=>card.querySelector('summary strong').textContent==='既存のターミナル'));
+       const initialGroup=existingCard.closest('.secretary-worktree');
+       await wait(()=>initialGroup.open);
+       initialGroup.querySelector('summary').click();
+       await wait(()=>!initialGroup.open);
+       initialGroup.querySelector('summary').click();
+       await wait(()=>initialGroup.open);
        existingCard.querySelector('summary').click();
        (await wait(()=>[...existingCard.querySelectorAll('button')].find(b=>b.textContent==='このセッションについて相談'))).click();
        updateText(composer,'このセッションの状況を教えて。');
@@ -155,9 +198,6 @@ app.on('browser-window-created', (_event, win) => {
      })()`);
       fs.writeFileSync(receiptFile+'.newer','updated');
       assert.equal(fs.existsSync(receiptFile), false);
-      if(process.env.MARUTA_SECRETARY_SCREENSHOT){
-        fs.writeFileSync(process.env.MARUTA_SECRETARY_SCREENSHOT,(await win.webContents.capturePage()).toPNG());
-      }
       await win.webContents.executeJavaScript(`(async()=>{
        const click=async label=>{for(let i=0;i<200;i++){const b=[...document.querySelectorAll('.secretary button')].find(b=>b.textContent.trim()===label&&!b.matches(':disabled'));if(b){b.click();return;}await new Promise(r=>setTimeout(r,50));}throw Error(label+' not available');};
        await click('この宛先に第1版を送信することを承認');await click('進捗を再取得');await click('成果を確認済みにする');
@@ -172,6 +212,10 @@ app.on('browser-window-created', (_event, win) => {
          if(i===149)throw Error('Session did not move to the top after the automatic refresh');
          await new Promise(r=>setTimeout(r,50));
        }
+       const groups=[...document.querySelectorAll('.secretary-worktree')];
+       if(groups[0].open||!groups[1].open)throw Error('Worktree expansion changed after automatic reorder');
+       const updatedReport=[...groups[1].querySelectorAll('.secretary-session')].find(card=>card.querySelector('summary strong').textContent==='別タスクの結果報告');
+       if(updatedReport.querySelector('.secretary-state')?.textContent!=='新着結果'||!updatedReport.textContent.includes('修正版を保存しました。'))throw Error('A new result did not reset read state');
        await click('戻る');
      })()`);
       await win.webContents.executeJavaScript(`(async()=>{
@@ -196,7 +240,26 @@ app.on('browser-window-created', (_event, win) => {
       assert.ok(existingMail[existingMail.indexOf('--body')+1].endsWith('[Maruta 返信先 Orca: existing-ui]\nこのセッションの状況を教えて。'));
       const sent = fs.readFileSync(receiptFile, 'utf8');
       assert.ok(sent.includes('先週の議事録') && !sent.includes('まだ送らない自由相談の下書き'));
-      console.log('Secretary UI: session sorting and scoped reply, cross-project Todo and Orca links, preserved chat draft, preview, approval, dispatch, refresh and review passed');
+      win.webContents.debugger.attach('1.3');
+      try{
+        await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{
+          features:[{name:'prefers-reduced-motion',value:'reduce'}]
+        });
+        const reduced=await win.webContents.executeJavaScript(`(async()=>{
+          document.querySelector('.sidebar [aria-keyshortcuts="Meta+2"]').click();
+          for(let i=0;i<150;i++){
+            const badge=document.querySelector('.secretary-worktree>summary .secretary-working');
+            if(badge)return badge.textContent.includes('作業中')&&getComputedStyle(badge,'::before').animationName==='none';
+            await new Promise(r=>setTimeout(r,50));
+          }
+          return false;
+        })()`);
+        assert.equal(reduced,true,'Reduced motion keeps working label without animation');
+      }finally{win.webContents.debugger.detach();}
+      if(process.env.MARUTA_SECRETARY_SCREENSHOT){
+        fs.writeFileSync(process.env.MARUTA_SECRETARY_SCREENSHOT,(await win.webContents.capturePage()).toPNG());
+      }
+      console.log('Secretary UI: worktree grouping, working animation and reduced motion, session sorting and scoped reply, cross-project Todo and Orca links, preserved chat draft, preview, approval, dispatch, refresh and review passed');
       app.exit(0);
     } catch (e) {
       console.error(e);
