@@ -7,7 +7,7 @@ const exec = promisify(require('node:child_process').execFile);
 const {query, sessionId} = require('./orca.cjs');
 const {secretaryOrca} = require('./secretary-orca.cjs');
 const {secretaryInput} = require('./secretary.cjs');
-const {messageMetadata,sessionPattern} = require('./secretary-sessions.cjs');
+const {messageMetadata,sessionPattern,isLocalSession} = require('./secretary-sessions.cjs');
 
 const branch = 'maruta-secretary';
 const operatingGuide = fs.readFileSync(path.join(__dirname,'secretary-agent.md'),'utf8');
@@ -165,13 +165,18 @@ class SecretaryConversation {
   }
   async send(value, replyTo=null) {
     const message=secretaryInput(value,10000);
-    if(replyTo!=null && (!sessionPattern.test(replyTo)||!Object.hasOwn(this.state.trackedSessions||{},replyTo)))
+    if(replyTo!=null && (typeof replyTo!=='string' || !sessionPattern.test(replyTo) || replyTo===this.state.id))
       throw new Error('返信先のセッションを確認できません。');
     const scope=replyTo?'[Maruta 返信先 Orca: '+replyTo+']\n':'';
 
     if (!this.state.id || this.sending || this.state.pending) throw new Error('秘書の接続・前回の送信状況を確認してください。');
     this.sending=true;
     try {
+      if(replyTo && !Object.hasOwn(this.state.trackedSessions||{},replyTo)){
+        const selected=await this.request(['agent','show','orca_session_id:'+replyTo]);
+        if(selected.orcaSessionId!==replyTo || !selected.places.some(isLocalSession))
+          throw new Error('返信先のセッションを確認できません。');
+      }
       const target={id:this.state.id,workspaceId:this.state.workspaceId,kind:'chat'};
       const to=await this.adapter.address(target);
       const tag='[Maruta Chat '+randomUUID()+']';

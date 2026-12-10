@@ -11,6 +11,10 @@ function sessionFromHandle(value) {
   return id && sessionPattern.test(id) ? id : null;
 }
 
+function isLocalSession(place) {
+  return (!place.hostId || place.hostId==='local') && ['chat','terminal'].includes(place.kind);
+}
+
 function time(value) {
   return (typeof value === 'number' ? value : Date.parse(value)) || 0;
 }
@@ -59,16 +63,19 @@ class SecretarySessions {
 
   async collect() {
     const secretary=this.conversation.state.id;
-    if (!secretary) return [];
-    const me = prefix+secretary;
+    const me = secretary ? prefix+secretary : null;
     const [{agents},{messages}]=await Promise.all([
       this.request(['agent','list']),
-      // inbox is read-only. Never consume the secretary's mailbox with check.
-      this.request(['orchestration','inbox','--limit','200','--full'])
+      // The agent list can still be used if mailbox reports are temporarily unavailable.
+      me ? this.request(['orchestration','inbox','--limit','200','--full']).catch(()=>({messages:[]})) : {messages:[]}
     ]);
-    const local = agents.filter(a=>!a.hostId || a.hostId==='local');
-    const byId = new Map(local.map(a=>[a.orcaSessionId,a]));
-    const paneToSession = new Map(local.map(a=>[a.paneKey,a.orcaSessionId]));
+    const local = agents.filter(a=>isLocalSession(a) && typeof a.orcaSessionId==='string' && sessionPattern.test(a.orcaSessionId));
+    const byId = new Map();
+    for(const agent of local){
+      const id=agent.orcaSessionId;
+      if(!byId.has(id) || time(agent.updatedAt)>time(byId.get(id).updatedAt))byId.set(id,agent);
+    }
+    const paneToSession = new Map(local.filter(a=>a.paneKey).map(a=>[a.paneKey,a.orcaSessionId]));
     const known = new Map(Object.entries(this.conversation.state.trackedSessions || {}));
     const mailSessions = new Map();
     const reports = new Map();
@@ -111,18 +118,28 @@ class SecretarySessions {
         try {
           const result=await this.request(['agent','show',prefix+id]);
           if (result.orcaSessionId!==id) return;
-          const place=result.places.find(p=>!p.hostId||p.hostId==='local');
+          const place=result.places.find(isLocalSession);
           if(place)byId.set(id,place);
         } catch {} // Keep known sessions visible if Orca cannot reopen them.
       }));
     }
-    return [...known].filter(([id])=>id!==secretary).map(([id,lastSent])=>{
+    const visible = new Set([...byId.keys(),...known.keys()]);
+    visible.delete(secretary);
+    const todosBySession = new Map();
+    const links = this.store.all(`SELECT o.session_id AS sessionId,t.id,t.title,t.project_id AS projectId,p.name AS projectName
+      FROM orca_sessions o JOIN tasks t ON t.id=o.task_id JOIN projects p ON p.id=t.project_id
+      WHERE t.deleted=0 ORDER BY p.name,t.title`);
+    for(const {sessionId,...todo} of links){
+      if(!visible.has(sessionId))continue;
+      if(!todosBySession.has(sessionId))todosBySession.set(sessionId,[]);
+      todosBySession.get(sessionId).push(todo);
+    }
+    return [...visible].map(id=>{
       const agent=byId.get(id);
+      const lastSent=known.get(id)||0;
       const mail=reports.get(id);
       const currentReport=mail && mail.updatedAt>=lastSent-999;
-      const todos=this.store.all(`SELECT t.id,t.title,t.project_id AS projectId,p.name AS projectName
-        FROM orca_sessions o JOIN tasks t ON t.id=o.task_id JOIN projects p ON p.id=t.project_id
-        WHERE o.session_id=? AND t.deleted=0 ORDER BY p.name,t.title`,[id]);
+      const todos=todosBySession.get(id)||[];
       const state=agent?.state==='working'?'working':
         currentReport&&mail.question?'question':
         currentReport&&mail.failed?'failed':
@@ -138,4 +155,4 @@ class SecretarySessions {
   }
 }
 
-module.exports={SecretarySessions,messageMetadata,sessionPattern};
+module.exports={SecretarySessions,messageMetadata,sessionPattern,isLocalSession};

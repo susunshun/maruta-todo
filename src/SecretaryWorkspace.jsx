@@ -87,12 +87,12 @@ export default function SecretaryWorkspace(props) {
         </div>
         <aside className="secretary-session-panel" aria-label="Orca セッション">
           <header className="secretary-pane-header"><div>
-            <h2>Orca セッション</h2><small>秘書が作業を渡したセッション · 更新が新しい順</small>
+            <h2>Orca セッション</h2><small>ローカル · 更新が新しい順</small>
           </div><button className="btn small" onClick={()=>refresh(n=>n+1)}>更新</button></header>
           {sessions.map(session=><SessionCard key={session.id} session={session}
             onReply={setReplyTo} onOpenTask={props.onOpenTask}/>)}
           {status==='loading'&&<p className="muted" role="status">セッションを確認中…</p>}
-          {status==='ready'&&!sessions.length&&<p className="muted">秘書がOrcaに作業を渡すと、ここに表示されます。</p>}
+          {status==='ready'&&!sessions.length&&<p className="muted">表示できるOrcaセッションはありません。</p>}
           {status!=='ready'&&status!=='loading'&&<p className="secretary-error" role="alert">{status}</p>}
         </aside>
       </div>
