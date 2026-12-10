@@ -744,6 +744,7 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .secretary-message{max-width:88%;align-self:flex-start}
 .secretary-message.user{align-self:flex-end}
 .secretary-message small{display:block;color:var(--muted);margin-bottom:3px}
+.secretary-message-topic{display:block;color:#28486c;font-size:12px;margin-bottom:4px;overflow-wrap:anywhere}
 .secretary-message>.chat-markdown{background:var(--wash);border-radius:12px;padding:9px 13px;overflow-wrap:anywhere;line-height:1.65}
 .secretary-message.user>.chat-markdown{background:#e3eaf5}
 
@@ -798,6 +799,7 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .secretary-consultation,.secretary-session-panel{min-width:0;padding:16px}
 .secretary-consultation{display:flex;flex-direction:column;background:#ffffff99;overflow:auto}
 .secretary-session-panel{background:#edf4fcbb;border-left:1px solid #d8e4f1;overflow:auto}
+.secretary-session-views{display:flex;width:fit-content;max-width:100%;flex-wrap:wrap;margin-bottom:10px}
 .secretary-session{border:1px solid #d6e2ef;background:white;border-radius:8px;margin-bottom:8px;overflow:hidden}
 .secretary-session>summary{display:grid;gap:5px;padding:9px 10px;list-style:none}
 .secretary-session>summary::-webkit-details-marker{display:none}
@@ -805,6 +807,8 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .secretary-session>summary strong::after{content:" ›";color:#537595}
 .secretary-session[open]>summary{background:#eaf2fd;border-bottom:1px solid #d6e2ef}
 .secretary-session[open]>summary strong::after{content:" ﹀"}
+.secretary-session-workspace{display:flex;align-items:flex-start;gap:4px;color:#476583;font-size:11px;overflow-wrap:anywhere}
+.secretary-session-workspace>svg{flex:none;margin-top:1px}
 .secretary-session-meta{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#476583;font-size:11px}
 .secretary-session-preview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:11px;color:#476583}
 .secretary-session[open] .secretary-session-preview{display:none}

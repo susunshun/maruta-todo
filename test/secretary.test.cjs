@@ -318,8 +318,45 @@ test('秘書の自由会話は再起動後も同じOrca履歴を読み、未確�
     {kind:'message',role:'user',text:'──── From: worker\nSubject: Re: 作業報告\n完了しました'},
     {kind:'message',role:'assistant',text:'こんにちは。'}];
   const chat=await next.connect();
-  assert.deepEqual(chat.messages,[{role:'user',body:'こんにちは'},{role:'assistant',body:'こんにちは。'}]);
+  assert.deepEqual(chat.messages,[{role:'user',body:'こんにちは'},{role:'assistant',body:'こんにちは。',topic:'担当からの報告'}]);
   assert.equal(chat.pending,null);
+});
+
+test('秘書の返信は同じ担当への依頼を区別し、遅れて届いた報告も元のトピックを表示する', async t=>{
+  const {SecretaryConversation}=require('../electron/secretary-conversation.cjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'secretary-topics-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const mail=(sender,subject,body)=>({kind:'message',role:'user',text:'──── From: '+sender+'\nSubject: '+subject+'\n'+body});
+  const reply=text=>({kind:'message',role:'assistant',text});
+  let entries=[
+    mail('Maruta','[Maruta Chat minutes]','議事録を整理してください。'),
+    reply('[Maruta Topic minutes | 議事録の整理]\n\n依頼しました。'),
+    mail('Maruta','[Maruta Chat metrics]','週次指標を集計してください。'),
+    reply('[Maruta Topic metrics | 週次指標の集計]\n依頼しました。'),
+    mail('Maruta','[Maruta Chat schedule]','明日の予定を確認したいです。'),
+    reply('朝10時から会議です。'),
+    mail('orca_session_id:same-worker','Re: [Maruta Topic minutes | 議事録の整理]','配布先を確認したいです。'),
+    reply('[Maruta Topic schedule | 明日の予定]\n議事録の配布先はどなたですか？'),
+    mail('orca_session_id:same-worker','worker_done','[Maruta Topic metrics | 週次指標の集計]\n集計が完了しました。'),
+    reply('週次指標の集計結果が届きました。'),
+    mail('orca_session_id:same-worker','Re: 以前の依頼','処理が終わりました。'),
+    reply('以前の依頼の処理が終わりました。'),
+  ];
+  const request=async()=>({orcaSessionId:'secretary',state:'done',entries});
+  const first=new SecretaryConversation(dir,request);
+  first.save({id:'secretary'});
+  const reopened=new SecretaryConversation(dir,request);
+  const {messages}=await reopened.read();
+  assert.deepEqual(messages.filter(m=>m.role==='assistant').map(m=>[m.topic,m.body]),[
+    ['議事録の整理','依頼しました。'],
+    ['週次指標の集計','依頼しました。'],
+    ['明日の予定を確認したいです。','朝10時から会議です。'],
+    ['議事録の整理','議事録の配布先はどなたですか？'],
+    ['週次指標の集計','週次指標の集計結果が届きました。'],
+    ['担当からの報告','以前の依頼の処理が終わりました。'],
+  ]);
+  entries=entries.slice(6,10);
+  assert.deepEqual((await reopened.read()).messages.map(m=>m.topic),['議事録の整理','週次指標の集計']);
 });
 
 test('秘書が最新の保存済みTodoを読み取り、検索でアーカイブを除外する', async (t) => {

@@ -13,6 +13,9 @@ process.env.MICHI_DATA_DIR = path.join(dir, 'store');
 process.env.ORCA_CLI_COMMAND = path.join(dir, 'fixture-orca');
 const receiptFile = path.join(dir, 'receipt.json');
 process.env.SECRETARY_TEST_RECEIPT = receiptFile;
+const topicHistoryFile=receiptFile+'.topics';
+const orcaMail=(sender,subject,body)=>({kind:'message',role:'user',text:`──── From: ${sender}\nSubject: ${subject}\n${body}`});
+const secretaryReply=text=>({kind:'message',role:'assistant',text});
 const tableMessage = process.env.MARUTA_TEST_CHAT_SAMPLE
   ? fs.readFileSync(process.env.MARUTA_TEST_CHAT_SAMPLE,'utf8')
   : '**未完了のTodo**\n\n| タスク | 優先度 |\n|---|---|\n| 動作確認 | 高 |\n| 手順を書く | 通常 |\n| 結果を確認 | 通常 |';
@@ -47,6 +50,9 @@ switch(args.slice(0,2).join(' ')){
  case 'agent show':if(args[2]==='orca_session_id:existing-ui'){result={orcaSessionId:'existing-ui',places:[existing]};break;}if(args[2]==='orca_session_id:secretary-ui'){result={orcaSessionId:'secretary-ui',places:[{kind:'chat',worktreeId:'smoke-work',state:'done'}]};break;}result={orcaSessionId:'ui-1',places:[target]};break;
  case 'orchestration send':if(args.includes('orca_session_id:secretary-ui')){fs.writeFileSync(file+'.chat',JSON.stringify(args));if(args[args.indexOf('--body')+1].includes('[Maruta 返信先 Orca: existing-ui]'))fs.writeFileSync(file+'.existing-chat',JSON.stringify(args));result={messageId:'chat-msg'};break;}fs.writeFileSync(file,JSON.stringify(args),{flag:'wx'});result={messageId:'receipt-ui'};break;
  case 'agent read':if(args[2]==='orca_session_id:review-ui'){result={orcaSessionId:'review-ui',entries:[{kind:'message',role:'assistant',text:reviewBody}]};break;}
+ if(args[2]==='orca_session_id:secretary-ui'&&fs.existsSync(file+'.topics')){
+   result={orcaSessionId:'secretary-ui',state:'done',entries:JSON.parse(fs.readFileSync(file+'.topics','utf8'))};break;
+ }
  {if(args[2]==='orca_session_id:secretary-ui'){const entries=[];if(fs.existsSync(file+'.chat')){const a=JSON.parse(fs.readFileSync(file+'.chat'));entries.push({kind:'message',role:'user',text:'──── From: fixture\\nSubject: '+a[a.indexOf('--subject')+1]+'\\n'+a[a.indexOf('--body')+1]},{kind:'message',role:'assistant',text:${JSON.stringify(sample+"\n[Maruta Orca セッション: worker-ui]")}});}result={orcaSessionId:'secretary-ui',state:'done',entries};break;}const mail=JSON.parse(fs.readFileSync(file));result={orcaSessionId:'ui-1',entries:[{kind:'message',role:'user',text:mail[mail.indexOf('--body')+1]},{kind:'message',role:'assistant',text:'結果：議事録を整理しました。\\n成果物：notes.md'}]};break;}
  default:process.exit(2);
 }
@@ -91,6 +97,7 @@ app.on('browser-window-created', (_event, win) => {
        if(!document.querySelector('main.secretary') || document.querySelector('[aria-modal=true]') || !document.querySelector('.sidebar [aria-current=page]')?.textContent.includes('秘書に相談'))throw Error('Secretary must be the active main page');
        const panel=await wait(()=>document.querySelector('.secretary-session-panel'));
        if(!chat.closest('.secretary-consultation'))throw Error('Expected chat and Orca sessions on the same page');
+       if((await button('ワークツリー別')).getAttribute('aria-pressed')!=='true')throw Error('Expected worktree view by default');
        const updateText=(field,value)=>{
          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,value);
          field.dispatchEvent(new Event('input',{bubbles:true}));
@@ -129,6 +136,24 @@ app.on('browser-window-created', (_event, win) => {
        activeWorktree.querySelector('summary').click();
        await wait(()=>!activeWorktree.open);
        updateText(chat,${JSON.stringify(sample)});
+       const draft=chat.value;
+       await click('セッション別');
+       const flat=await wait(()=>{
+         const cards=[...panel.querySelectorAll(':scope > .secretary-session')];
+         return cards.length===7&&cards;
+       });
+       const actualOrder=flat.map(card=>card.querySelector('summary strong').textContent);
+       if(actualOrder.slice(0,4).join(',')!=='検証用,別タスクの結果報告,別の担当,既存のターミナル'||
+          panel.querySelector('.secretary-worktree')||
+          (await button('セッション別')).getAttribute('aria-pressed')!=='true'||
+          (await button('ワークツリー別')).getAttribute('aria-pressed')!=='false')throw Error('Flat session ordering or selected view mismatch: '+actualOrder);
+       for(const [index,card] of flat.entries()){
+         const workspace=card.querySelector('summary .secretary-session-workspace');
+         if(workspace?.textContent!==(index===2?'初回体験':'UI検証')||!workspace.getClientRects().length)
+           throw Error('Worktree name missing in the collapsed session row');
+       }
+       if(label(flat[0])!=='回答待ち'||label(flat[1])!=='結果あり'||label(flat[2])!=='作業中'||
+          document.querySelector('.secretary-consultation textarea')!==chat||chat.value!==draft)throw Error('Session or chat state changed when switching views');
        await click('送信');
        async function verifyMarkdown() {
          for (const role of ['user','assistant']) {
@@ -147,6 +172,10 @@ app.on('browser-window-created', (_event, win) => {
        await click('秘書に相談');
        await verifyMarkdown();
        await wait(()=>label(findSession('別タスクの結果報告'))==='結果あり');
+       if((await button('セッション別')).getAttribute('aria-pressed')!=='true'||
+          !document.querySelector('.secretary-session-panel > .secretary-session'))throw Error('Session view did not persist across page navigation');
+       await click('ワークツリー別');
+       await wait(()=>document.querySelectorAll('.secretary-worktree').length===2);
        const otherProject=await window.michi.addProject('別プロジェクト');
        const other=await window.michi.addTask({projectId:otherProject,title:'別プロジェクトの関連Todo'});
        await window.michi.orcaLink(other.id,'ui-1');
@@ -256,10 +285,60 @@ app.on('browser-window-created', (_event, win) => {
         })()`);
         assert.equal(reduced,true,'Reduced motion keeps working label without animation');
       }finally{win.webContents.debugger.detach();}
+      const worker='orca_session_id:same-worker';
+      const history=[
+        orcaMail('Maruta','[Maruta Chat minutes]','今週の議事録を整理してください。'),
+        secretaryReply('[Maruta Topic minutes | 議事録の整理]\n担当に依頼しました。'),
+        orcaMail('Maruta','[Maruta Chat metrics]','週次指標の集計もお願いします。'),
+        secretaryReply('[Maruta Topic metrics | 週次指標の集計]\n同じ担当に集計を依頼しました。'),
+        orcaMail('Maruta','[Maruta Chat schedule]','明日の会議は何時ですか？'),
+        secretaryReply('[Maruta Topic schedule | 明日の会議]\n明日の会議は10時からです。'),
+      ];
+      const reportChecks=[
+        ['議事録の配布先はどなたですか？','議事録の整理'],
+        ['週次指標は集計済みで、数値を照合しています。','週次指標の集計'],
+        ['議事録を整理し、共有用ファイルを保存しました。','議事録の整理'],
+      ];
+      const writeTopicHistory=entries=>{
+        fs.writeFileSync(topicHistoryFile+'.tmp',JSON.stringify(entries));
+        fs.renameSync(topicHistoryFile+'.tmp',topicHistoryFile);
+      };
+      async function verifyTopics(expected){
+        return win.webContents.executeJavaScript(`(async()=>{
+          const expected=${JSON.stringify(expected)};
+          for(let i=0;i<150;i++){
+            const replies=[...document.querySelectorAll('.secretary-message.assistant')];
+            const matches=expected.map(([body,topic])=>{
+              const row=replies.find(reply=>reply.querySelector('.chat-markdown')?.textContent===body);
+              const heading=row?.querySelector('.secretary-message-topic');
+              return heading?.textContent===topic&&heading.getClientRects().length&&heading.nextElementSibling.matches('.chat-markdown');
+            });
+            if(matches.every(Boolean)&&!document.querySelector('.secretary-feed').textContent.includes('[Maruta Topic '))return true;
+            await new Promise(resolve=>setTimeout(resolve,50));
+          }
+          return false;
+        })()`);
+      }
+      writeTopicHistory(history);
+      assert.ok(await verifyTopics([['明日の会議は10時からです。','明日の会議']]),'Current topic is visible before the reports arrive');
+      writeTopicHistory([...history,
+        orcaMail(worker,'Re: [Maruta Topic minutes | 議事録の整理]','配布先を確認してください。'),
+        secretaryReply(reportChecks[0][0]),
+        orcaMail(worker,'進捗 [Maruta Topic metrics | 週次指標の集計]','照合を進めています。'),
+        secretaryReply('[Maruta Topic metrics | 週次指標の集計]\n'+reportChecks[1][0]),
+        orcaMail(worker,'worker_done','[Maruta Topic minutes | 議事録の整理]\n成果物を保存しました。'),
+        secretaryReply(reportChecks[2][0]),
+      ]);
+      assert.ok(await verifyTopics(reportChecks),'Late reports retain their originating topics');
+      await win.webContents.executeJavaScript('document.querySelector(\'.sidebar [aria-keyshortcuts="Meta+1"]\').click()');
+      await verifyPage(1);
+      await win.webContents.executeJavaScript('document.querySelector(\'.sidebar [aria-keyshortcuts="Meta+2"]\').click()');
+      await verifyPage(2);
+      assert.ok(await verifyTopics(reportChecks),'Report topics survive reopening the conversation');
       if(process.env.MARUTA_SECRETARY_SCREENSHOT){
         fs.writeFileSync(process.env.MARUTA_SECRETARY_SCREENSHOT,(await win.webContents.capturePage()).toPNG());
       }
-      console.log('Secretary UI: worktree grouping, working animation and reduced motion, session sorting and scoped reply, cross-project Todo and Orca links, preserved chat draft, preview, approval, dispatch, refresh and review passed');
+      console.log('Secretary UI: late question, progress and result topics retained after reopening; session views, scoped replies, Markdown, approval and dispatch passed');
       app.exit(0);
     } catch (e) {
       console.error(e);

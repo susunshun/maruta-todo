@@ -3,6 +3,7 @@ const {createHash}=require('node:crypto');
 const {classifySessionReport}=require('./secretary-attention.cjs');
 const {query} = require('./orca.cjs');
 const {redact} = require('./secretary.cjs');
+const {readTopicHeader} = require('./secretary-topics.cjs');
 
 const sessionPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/;
 const prefix = 'orca_session_id:';
@@ -28,7 +29,7 @@ function messageMetadata(body) {
 }
 
 function statusFromMail(mail) {
-  const body = typeof mail.body==='string'?mail.body:'';
+  const {body}=readTopicHeader(typeof mail.body==='string'?mail.body:'');
   let payload = mail.payload;
   if (typeof payload === 'string') {
     try {payload = JSON.parse(payload);} catch {payload = null;}

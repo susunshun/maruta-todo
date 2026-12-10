@@ -34,7 +34,7 @@ export default function SecretaryConversation({sessions,replyTo,onClearReply}) {
     return ()=>{stopped=true;live.current=false;clearTimeout(timer);};
   },[attempt]);
   const last=chat?.messages.at(-1);
-  useEffect(()=>{if(feed.current)feed.current.scrollTop=feed.current.scrollHeight;},[last?.body,outbox]);
+  useEffect(()=>{if(feed.current)feed.current.scrollTop=feed.current.scrollHeight;},[chat?.messages.length,last?.body,last?.topic,outbox]);
   async function send(e) {
     e.preventDefault();
     if(lock.current||!draft.trim()||!chat?.connected||chat.pending||outbox)return;
@@ -50,7 +50,9 @@ export default function SecretaryConversation({sessions,replyTo,onClearReply}) {
   return <div className="secretary-conversation">
     <div className="secretary-feed" ref={feed} role="log" aria-label="秘書との会話">
       {chat?.messages.map((m,i)=><div className={'secretary-message '+m.role} key={i}>
-        <small>{m.role==='user'?'あなた':'秘書'}{m.replyTo&&' · '+sessionTitle(m.replyTo)}</small><ChatMarkdown body={m.body}/>
+        <small>{m.role==='user'?'あなた':'秘書'}{m.replyTo&&' · '+sessionTitle(m.replyTo)}</small>
+        {m.topic&&<strong className="secretary-message-topic">{m.topic}</strong>}
+        <ChatMarkdown body={m.body}/>
       </div>)}
       {outbox&&<div className="secretary-message user"><small>あなた · 送信済み{outbox.replyTo&&' · '+sessionTitle(outbox.replyTo)}</small><ChatMarkdown body={outbox.body}/></div>}
       {chat?.connected&&!chat.messages.length&&!outbox&&<p className="muted">秘書に話しかけて相談を始めます。</p>}

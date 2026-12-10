@@ -8,6 +8,7 @@ const {query, sessionId} = require('./orca.cjs');
 const {secretaryOrca} = require('./secretary-orca.cjs');
 const {secretaryInput} = require('./secretary.cjs');
 const {messageMetadata,sessionPattern,isLocalSession} = require('./secretary-sessions.cjs');
+const {shortTopic,readTopicHeader,topicInSubject} = require('./secretary-topics.cjs');
 
 const branch = 'maruta-secretary';
 const operatingGuide = fs.readFileSync(path.join(__dirname,'secretary-agent.md'),'utf8');
@@ -17,6 +18,9 @@ const intro = 'Marutaからのメール本文は利用者の発言です。返�
 function shellWord(value) { return "'"+value.replace(/'/g,"'\\''")+"'"; }
 const todoPrefix='[Maruta 読み取り機能]';
 const messageBoundary='\n[/Maruta 読み取り機能]\n';
+const orcaMail=/^──── From:[^\n]*\nSubject: ([^\r\n]*)\r?\n([\s\S]*)$/;
+const chatSubject=/^\[Maruta Chat ([\w-]+)\]$/;
+
 function todoGuide(dataDir) {
   const command='ELECTRON_RUN_AS_NODE=1 '+[process.execPath,path.join(__dirname,'secretary-todos.cjs'),path.join(dataDir,'michi.sqlite')].map(shellWord).join(' ');
   const mcp='MICHI_DATA_DIR='+shellWord(dataDir)+' ELECTRON_RUN_AS_NODE=1 '+[process.execPath,path.join(__dirname,'maruta-mcp.cjs')].map(shellWord).join(' ');
@@ -117,6 +121,9 @@ class SecretaryConversation {
     const history=await this.history(id);
     const messages=[];
     const discovered=[];
+    const topicNames=new Map();
+    let topic={title:'秘書との会話'};
+    let reportTopic=null;
     let received=false;
     for (const e of history.entries) {
       if (e.kind!=='message'||!['user','assistant'].includes(e.role)||!e.text) continue;
@@ -127,16 +134,32 @@ class SecretaryConversation {
         const metadata=messageMetadata(body);
         for(const workerId of metadata.sessions)
           if(!this.state.trackedSessions?.[workerId])discovered.push([workerId,1]);
-        body=metadata.text;
+        const {topic:named,body:reply}=readTopicHeader(metadata.text);
+        if(!named&&reply.trimStart().startsWith('[Maruta Topic ')&&!reply.trim().includes('\n'))continue;
+        const source=reportTopic||named||topic;
+        const title=topicNames.get(source.id)||source.title;
+        if(source.id&&(reportTopic||named))topicNames.set(source.id,title);
+        topic={id:source.id,title};
+        if(reply)messages.push({role:e.role,body:reply,topic:title});
+        continue;
       }
-      if (e.role==='user') {
-        const mail=body.match(/^──── From:[^\n]*\nSubject: (\[Maruta Chat [\w-]+\])\r?\n([\s\S]*)$/);
-        if (!mail && body.startsWith('──── From:')) continue; // The secretary summarizes worker mail for the user.
-        if (mail) {body=mail[2].replace(/\n\[Reply: orca orchestration reply[^\n]*\]\n─+\s*$/,''); if(body.startsWith(todoPrefix+'\n') && body.includes(messageBoundary))body=body.slice(body.indexOf(messageBoundary)+messageBoundary.length); if(mail[1]===pending)received=true;
-          const scoped=body.match(/^\[Maruta 返信先 Orca: ([A-Za-z0-9_-]{1,200})\]\n/);
-          if(scoped){replyTo=scoped[1];body=body.slice(scoped[0].length);}
-        }
+      const mail=body.match(orcaMail);
+      const chat=mail?.[1].match(chatSubject);
+      reportTopic=null;
+      if(!chat&&body.startsWith('──── From:')){
+        // Automatically titled Orca reports may carry the topic in the body instead of the subject.
+        reportTopic=mail&&(topicInSubject(mail[1])||readTopicHeader(mail[2]).topic);
+        topic=reportTopic||{title:'担当からの報告'};
+        continue;
       }
+      if(chat){
+        body=mail[2].replace(/\n\[Reply: orca orchestration reply[^\n]*\]\n─+\s*$/,'');
+        if(body.startsWith(todoPrefix+'\n')&&body.includes(messageBoundary))body=body.slice(body.indexOf(messageBoundary)+messageBoundary.length);
+        if(mail[1]===pending)received=true;
+        const scoped=body.match(/^\[Maruta 返信先 Orca: ([A-Za-z0-9_-]{1,200})\]\n/);
+        if(scoped){replyTo=scoped[1];body=body.slice(scoped[0].length);}
+      }
+      topic={id:chat?.[1],title:shortTopic(body)};
       if(body)messages.push({role:e.role,body,...(replyTo?{replyTo}:{})});
     }
     this.trackSessions(discovered);

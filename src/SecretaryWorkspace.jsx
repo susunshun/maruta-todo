@@ -10,6 +10,7 @@ const states={
 };
 const actions={answer:'回答待ち',approval:'承認待ち',review:'レビュー待ち',unblock:'対応が必要'};
 const resultHistoryKey='maruta.secretary.readResults';
+const sessionViewKey='maruta.secretary.sessionView';
 const date=new Intl.DateTimeFormat('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 
 function loadReadResults(){
@@ -34,7 +35,7 @@ function WorkingBadge({count}) {
   return <span className="secretary-state secretary-working">作業中{count!=null&&' '+count+'件'}</span>;
 }
 
-function SessionCard({session,onReply,onOpenTask,resultRead,onReadResult}) {
+function SessionCard({session,onReply,onOpenTask,resultRead,onReadResult,showWorkspace,Icon}) {
   const [places,setPlaces]=useState(null),[error,setError]=useState(''),[opening,setOpening]=useState(false);
   const {id,title,workspace,state,todos,report,action,artifact,updatedAt}=session;
   const label=action?.type==='result'?(resultRead?'結果あり':'新着結果'):actions[action?.type];
@@ -54,6 +55,9 @@ function SessionCard({session,onReply,onOpenTask,resultRead,onReadResult}) {
   }}>
     <summary>
       <strong>{title}</strong>
+      {showWorkspace&&<span className="secretary-session-workspace">
+        <Icon name="folder" size={13}/><span>{workspace||'ワークツリー不明'}</span>
+      </span>}
       {label&&<span className="secretary-next">
         <span className={'secretary-state'+(requiresAction?' attention':unread?' fresh':'')}>{label}</span>
         <span className="secretary-next-summary">{action.summary}</span>
@@ -65,7 +69,7 @@ function SessionCard({session,onReply,onOpenTask,resultRead,onReadResult}) {
       {!label&&report&&<span className="secretary-session-preview">{report}</span>}
     </summary>
     <div className="secretary-session-body">
-      {workspace&&<small>{workspace}</small>}
+      {!showWorkspace&&workspace&&<small>{workspace}</small>}
       {report&&<ChatMarkdown body={report}/>}
       {artifact&&<p><strong>成果物　</strong>{artifact}</p>}
       <div className="secretary-actions">
@@ -89,7 +93,7 @@ function SessionCard({session,onReply,onOpenTask,resultRead,onReadResult}) {
   </details>;
 }
 
-function WorktreeGroup({group,open,onToggle,onReply,onOpenTask,Icon,readResults,onReadResult}) {
+function WorktreeGroup({group,open,onToggle,Icon,renderSession}) {
   const confirmations=group.sessions.filter(session=>actions[session.action?.type]).length;
   const working=group.sessions.filter(session=>session.state==='working').length;
   return <details className="secretary-worktree" open={open}>
@@ -105,9 +109,7 @@ function WorktreeGroup({group,open,onToggle,onReply,onOpenTask,Icon,readResults,
       </span>
     </summary>
     <div className="secretary-worktree-sessions">
-      {group.sessions.map(session=><SessionCard key={session.id} session={session}
-        onReply={onReply} onOpenTask={onOpenTask} onReadResult={onReadResult}
-        resultRead={readResults.get(session.id)===session.action?.resultKey}/>)}
+      {group.sessions.map(renderSession)}
     </div>
   </details>;
 }
@@ -118,10 +120,17 @@ export default function SecretaryWorkspace(props) {
   const [revision,refresh]=useState(0);
   const [expanded,setExpanded]=useState(null);
   const [readResults,setReadResults]=useState(loadReadResults);
-  const groups=groupByWorktree(sessions);
+  const [showSessions,setShowSessions]=useState(()=>{
+    try{return localStorage.getItem(sessionViewKey)==='sessions';}catch{return false;}
+  });
+  const groups=showSessions?[]:groupByWorktree(sessions);
   useEffect(()=>{
     try{localStorage.setItem(resultHistoryKey,JSON.stringify([...readResults]));}catch{}
   },[readResults]);
+  function changeSessionView(show){
+    setShowSessions(show);
+    try{localStorage.setItem(sessionViewKey,show?'sessions':'worktrees');}catch{}
+  }
   function markResultRead(id,key){
     setReadResults(previous=>{
       if(previous.get(id)===key)return previous;
@@ -138,6 +147,11 @@ export default function SecretaryWorkspace(props) {
       if(next.has(key))next.delete(key);else next.add(key);
       return next;
     });
+  }
+  function renderSession(session){
+    return <SessionCard key={session.id} session={session} Icon={props.Icon} showWorkspace={showSessions}
+      onReply={setReplyTo} onOpenTask={props.onOpenTask} onReadResult={markResultRead}
+      resultRead={readResults.get(session.id)===session.action?.resultKey}/>;
   }
   useEffect(()=>{
     let live=true,timer;
@@ -168,11 +182,14 @@ export default function SecretaryWorkspace(props) {
         </div>
         <aside className="secretary-session-panel" aria-label="Orca セッション">
           <header className="secretary-pane-header"><div>
-            <h2>Orca セッション</h2><small>ワークツリー別 · 更新が新しい順</small>
+            <h2>Orca セッション</h2><small>更新が新しい順</small>
           </div><button className="btn small" onClick={()=>refresh(n=>n+1)}>更新</button></header>
-          {groups.map((group,index)=><WorktreeGroup key={group.key} group={group} open={expanded?.has(group.key)??index===0}
-            onToggle={toggleGroup} onReply={setReplyTo} onOpenTask={props.onOpenTask} Icon={props.Icon}
-            readResults={readResults} onReadResult={markResultRead}/>)}
+          <div className="project-views secretary-session-views" role="group" aria-label="Orcaセッションの表示方法">
+            <button type="button" aria-pressed={!showSessions} onClick={()=>changeSessionView(false)}>ワークツリー別</button>
+            <button type="button" aria-pressed={showSessions} onClick={()=>changeSessionView(true)}>セッション別</button>
+          </div>
+          {showSessions?sessions.map(renderSession):groups.map((group,index)=><WorktreeGroup key={group.key} group={group}
+            open={expanded?.has(group.key)??index===0} onToggle={toggleGroup} Icon={props.Icon} renderSession={renderSession}/>)}
           {status==='loading'&&<p className="muted" role="status">セッションを確認中…</p>}
           {status==='ready'&&!sessions.length&&<p className="muted">表示できるOrcaセッションはありません。</p>}
           {status!=='ready'&&status!=='loading'&&<p className="secretary-error" role="alert">{status}</p>}
