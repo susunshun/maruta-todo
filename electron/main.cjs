@@ -266,7 +266,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
       if(launchingTasks.has(taskId))throw new Error('このTodoのセッションを開始中です。');
       launchingTasks.add(taskId);
       try{
-        const id=await orca.launch(task,target);
+        const id=await orca.launch(target);
         try{return store.setOrcaSession(taskId,id,task.title);}
         catch{throw new Error('セッションは開始済みです。紐付け用ID: orca_session_id:'+id);}
       }finally{launchingTasks.delete(taskId);}

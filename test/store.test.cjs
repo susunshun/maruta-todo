@@ -70,3 +70,17 @@ test('subtask completion persists without changing the parent lane and survives 
     reopened.close();
   }
 });
+
+test('task list reflects linking and unlinking multiple Orca sessions',async t=>{
+  const {store}=await fixture(t);
+  const task=store.addTask({projectId:'inbox',title:'セッション確認'});
+  const count=()=>store.state('inbox','demo').tasks.find(row=>row.id===task.id).orcaSessionCount;
+  assert.equal(count(),0);
+  store.setOrcaSession(task.id,'a','A');
+  store.setOrcaSession(task.id,'b','B');
+  assert.equal(count(),2);
+  store.setOrcaSession(task.id,'a',null);
+  assert.equal(count(),1);
+  store.setOrcaSession(task.id,'b',null);
+  assert.equal(count(),0);
+});

@@ -121,20 +121,19 @@ async function workspaces(request=query){
         repoKey:w.repoId,repo:root?path.basename(root):w.repoId};
     });
 }
-async function launch(task,target,request=query){
+async function launch(target,request=query){
   const options=await workspaces(request);
-  const prompt=['次のTodoの目的と、最初に取り組む作業を整理してください。',task.title,task.notes].filter(Boolean).join('\n\n');
   let worktreeId,args;
   if(typeof target==='string'){
     worktreeId=target;
     if(!options.some(w=>w.id===worktreeId))throw new Error('開始先のワークツリーを選び直してください。');
-    args=['agent','launch','--agent','codex','--surface','chat','--worktree','id:'+worktreeId,'--prompt',prompt];
+    args=['agent','launch','--agent','codex','--surface','chat','--worktree','id:'+worktreeId];
   }else{
     const repo=target?.repoKey;
     const name=typeof target?.name==='string'?target.name.trim():'';
     if(!repo||!options.some(w=>w.repoKey===repo))throw new Error('作成先のリポジトリを選び直してください。');
     if(!name||name.length>120||/[\x00-\x1f]/.test(name)||name.startsWith('-'))throw new Error('ワークツリー名を確認してください。');
-    args=['worktree','create','--repo','id:'+repo,'--name',name,'--no-parent','--agent','codex','--surface','chat','--prompt',prompt];
+    args=['worktree','create','--repo','id:'+repo,'--name',name,'--no-parent','--agent','codex','--surface','chat'];
   }
   const result=await request(args);
   worktreeId??=result.worktree?.id??result.worktreeId??result.id;

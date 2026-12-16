@@ -46,7 +46,7 @@ test('progress reflects the current turn without attributing an older reply to i
   ]}));
   assert.deepEqual(data,{state:'working',turns:[{request:'',reports:['previous summary'],activity:''},{request:'new request',reports:[],activity:'read file'}]});
 });
-test('launch passes saved task context to the selected worktree and returns the Orca ID',async()=>{
+test('launch sends no prompt to the selected worktree and returns the Orca ID',async()=>{
   const calls=[];
   async function request(args){
     calls.push(args);
@@ -54,11 +54,9 @@ test('launch passes saved task context to the selected worktree and returns the 
     if(args[0]==='agent')return {launch:{outcome:{kind:'structured',sessionId:'new-chat'}}};
     return {};
   }
-  const task={title:'task title',notes:'task memo'};
-  assert.equal(await launch(task,'repo::/test',request),'new-chat');
-  assert.deepEqual(calls.at(-1).slice(0,-1),['agent','launch','--agent','codex','--surface','chat','--worktree','id:repo::/test','--prompt']);
-  assert.match(calls.at(-1).at(-1),/task title\s+task memo/);
-  await assert.rejects(launch(task,'missing',request),/選び直し|選び直して/);
+  assert.equal(await launch('repo::/test',request),'new-chat');
+  assert.deepEqual(calls.at(-1),['agent','launch','--agent','codex','--surface','chat','--worktree','id:repo::/test']);
+  await assert.rejects(launch('missing',request),/選び直し|選び直して/);
 });
 
 test('overview uses previous turns, shares unchanged generation, and refreshes when work changes',async()=>{
@@ -89,11 +87,9 @@ test('new worktree launches a linked chat in the explicitly selected repository'
     mutations.push(args);
     return {worktree:{id:'repo::/fix'},launch:{outcome:{kind:'structured',sessionId:'created-chat'}}};
   };
-  const task={title:'タスク',notes:'作業メモ'};
-  assert.equal(await launch(task,{repoKey:'repo',name:' fix '},request),'created-chat');
-  assert.deepEqual(mutations[0].slice(0,-1),['worktree','create','--repo','id:repo','--name','fix','--no-parent','--agent','codex','--surface','chat','--prompt']);
-  assert.match(mutations[0].at(-1),/タスク\s+作業メモ/);
-  await assert.rejects(launch(task,{repoKey:'missing',name:'fix'},request),/リポジトリ/);
-  await assert.rejects(launch(task,{repoKey:'repo',name:' '},request),/ワークツリー名/);
+  assert.equal(await launch({repoKey:'repo',name:' fix '},request),'created-chat');
+  assert.deepEqual(mutations[0],['worktree','create','--repo','id:repo','--name','fix','--no-parent','--agent','codex','--surface','chat']);
+  await assert.rejects(launch({repoKey:'missing',name:'fix'},request),/リポジトリ/);
+  await assert.rejects(launch({repoKey:'repo',name:' '},request),/ワークツリー名/);
   assert.equal(mutations.length,1);
 });

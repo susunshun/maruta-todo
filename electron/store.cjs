@@ -412,7 +412,14 @@ class Store {
   }
   state(projectId,mode,scopeTaskId=null) {
     const projects=this.all('SELECT * FROM projects ORDER BY rowid');projectId=projectId??projects[0].id;const c=this.conversation(projectId,mode,scopeTaskId);
-    return {projects,projectId,scopeTaskId:scopeTaskId??null,parentContext:this.parentContext(projectId,scopeTaskId),lanes:this.lanes(projectId),laneVersion:projects.find(p=>p.id===projectId).lane_version,laneUsage:Object.fromEntries(this.all('SELECT status,COUNT(*) AS count FROM tasks WHERE project_id=? AND parent_id IS NULL GROUP BY status',[projectId]).map(row=>[row.status,row.count])),tasks:this.tasks(projectId).map(t=>{if(!t.parent_id)return t;const view={...t};delete view.status;return view;}),settings:{mode:'demo',model:'',...this.settings()},conversationId:c.id,
+    const counts=this.all('SELECT o.task_id,COUNT(*) AS count FROM orca_sessions o JOIN tasks t ON t.id=o.task_id WHERE t.project_id=? AND t.deleted=0 GROUP BY o.task_id',[projectId]);
+    const sessionCounts=new Map(counts.map(row=>[row.task_id,row.count]));
+    const tasks=this.tasks(projectId).map(task=>{
+      task.orcaSessionCount=sessionCounts.get(task.id)??0;
+      if(task.parent_id)delete task.status;
+      return task;
+    });
+    return {projects,projectId,scopeTaskId:scopeTaskId??null,parentContext:this.parentContext(projectId,scopeTaskId),lanes:this.lanes(projectId),laneVersion:projects.find(p=>p.id===projectId).lane_version,laneUsage:Object.fromEntries(this.all('SELECT status,COUNT(*) AS count FROM tasks WHERE project_id=? AND parent_id IS NULL GROUP BY status',[projectId]).map(row=>[row.status,row.count])),tasks,settings:{mode:'demo',model:'',...this.settings()},conversationId:c.id,
       messages:this.all('SELECT * FROM messages WHERE conversation_id=? ORDER BY rowid',[c.id]),
       proposals:this.all('SELECT * FROM proposals WHERE conversation_id=? ORDER BY rowid DESC LIMIT 12',[c.id]).map(p=>({...p,operations:JSON.parse(p.operations).map(op=>this.withoutSubtaskStatus(op,false)),appliedIndices:JSON.parse(p.applied_indices??'[]'),snapshot:undefined})),
       history:this.all('SELECT id,label,undone,created_at FROM changes WHERE project_id=? ORDER BY rowid DESC LIMIT 8',[projectId])};

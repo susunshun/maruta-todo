@@ -28,7 +28,7 @@ function SessionSummary({id}){
     {error?<small>{data?'更新できませんでした。前回の内容を表示しています。':error}</small>:!data&&<small>作業履歴を確認中…</small>}
   </div>;
 }
-export default function OrcaSessions({taskId,saveTask}){
+export default function OrcaSessions({taskId,saveTask,onLinksChanged}){
   const [links,setLinks]=useState([]),[options,setOptions]=useState(null);
   const [workspaces,setWorkspaces]=useState(null),[workspace,setWorkspace]=useState('');
   const [createTree,setCreateTree]=useState(false),[treeName,setTreeName]=useState('');
@@ -71,7 +71,7 @@ export default function OrcaSessions({taskId,saveTask}){
   async function attach(id){
     setLinks(await api.orcaLink(taskId,id));
     setSelectedId(id.trim().replace(/^orca_session_id:/,''));
-    setOptions(null);setValue('');
+    setOptions(null);setValue('');await onLinksChanged();
   }
   return <section className="subtasks-section orca-sessions">
     <div className="subtasks-heading"><h2>Orca 作業セッション <span>{links.length}件</span></h2>
@@ -84,7 +84,7 @@ export default function OrcaSessions({taskId,saveTask}){
       if(!await saveTask())throw new Error('Todoの編集内容を保存してから開始してください。');
       const next=await api.orcaLaunch(taskId,createTree?{repoKey:workspace,name:treeName.trim()}:workspace);
       setSelectedId(next.find(item=>!links.some(old=>old.id===item.id))?.id??selectedId);
-      setLinks(next);setWorkspaces(null);
+      setLinks(next);setWorkspaces(null);await onLinksChanged();
     });}}>
       {createTree?<fieldset className="orca-picker" disabled={busy}>
         <legend>新規ワークツリーの作成</legend>
@@ -94,7 +94,7 @@ export default function OrcaSessions({taskId,saveTask}){
         </select></label>
         <label>ワークツリー名<input required maxLength={120} placeholder="例：fix-home-layout" value={treeName} onChange={e=>setTreeName(e.target.value)}/></label>
       </fieldset>:<OrcaPicker mode="workspace" items={workspaces} selected={workspace} onSelect={setWorkspace} disabled={busy}/>}
-      <small>TodoのタイトルとメモをCodexに渡し、最初の作業の整理を依頼します。</small>
+      <small>空のCodexセッションを作成し、このタスクに紐付けます。</small>
       <div><button className="btn primary small" disabled={busy||!workspace||(createTree&&!treeName.trim())}>{createTree?'作成して紐付ける':'開始して紐付ける'}</button>
       <button type="button" className="text-btn" disabled={busy} onClick={()=>setWorkspaces(null)}>閉じる</button></div>
     </form>}
@@ -129,7 +129,7 @@ export default function OrcaSessions({taskId,saveTask}){
       <details className="orca-link-details"><summary>紐付け情報</summary>
       <small>orca_session_id:{link.id}</small>
       <button className="text-btn" disabled={busy} onClick={()=>perform(async()=>{
-        setLinks(await api.orcaUnlink(taskId,link.id));
+        setLinks(await api.orcaUnlink(taskId,link.id));await onLinksChanged();
         setPlaces(prev=>({...prev,[link.id]:undefined}));
       })}>紐付けを解除</button></details>
       {places[link.id]&&<div role="status">{places[link.id].length===0?'現在開いている作業場所はありません。':places[link.id].map(p=><p key={p.key}>{location(p)} · {p.title} {states[p.state]||p.state}

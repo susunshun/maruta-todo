@@ -861,3 +861,5 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .secretary-session[open] .secretary-next-summary{white-space:normal;overflow-wrap:anywhere}
 .secretary-state.fresh{background:#e3f0e8;color:#325b47}
 .secretary-runtime-state{font-size:10px;color:#536f90}
+
+.card-meta .orca-session-badge,.task-meta .orca-session-badge{display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border-radius:5px;background:#e6e5f4;color:#58577b;font-size:10px;font-weight:600;line-height:1.4}
