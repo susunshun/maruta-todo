@@ -10,6 +10,7 @@ test('session overview deduplicates local agents, retains task links, and never 
     {sessionId:'sleeping',id:'other',title:'Sleeping Todo',projectId:'inbox'}
   ]},async args=>{
     calls.push(args);
+    if(args[0]==='bot')return {bots:[]};
     assert.deepEqual(args,['agent','list']);
     return {agents:[
       {kind:'chat',orcaSessionId:'one',title:'Old',updatedAt:1,state:'done'},
@@ -21,7 +22,7 @@ test('session overview deduplicates local agents, retains task links, and never 
   });
   const [rows,same]=await Promise.all([service.read(),service.read()]);
   assert.equal(rows,same);
-  assert.equal(calls.length,1);
+  assert.equal(calls.length,2);
   assert.deepEqual(rows.map(row=>row.id),['one','two','sleeping']);
   assert.equal(rows[0].title,'Latest');
   assert.equal(rows[0].action,null);
@@ -36,6 +37,7 @@ test('complete previews preserve new result identity and reject another session 
   let version=1,reads=0;
   const preview='作業記録。'.repeat(50);
   const service=new OrcaSessionList({all:()=>[]},async args=>{
+    if(args[0]==='bot')return {bots:[]};
     if(args[1]==='list')return {agents:[{kind:'chat',orcaSessionId:'one',state:'done',updatedAt:version,lastAssistantMessage:preview}]};
     reads++;
     return {orcaSessionId:version===3?'wrong':'one',entries:[{kind:'message',role:'assistant',text:preview+'\n結果：成果物を保存しました。'}]};
@@ -63,6 +65,7 @@ test('preview hydration progresses past already cached sessions',async()=>{
   const read=[];
   const service=new OrcaSessionList({all:()=>[]},async args=>{
     const preview='進捗。'.repeat(80);
+    if(args[0]==='bot')return {bots:[]};
     if(args[1]==='list')return {agents:Array.from({length:8},(_,i)=>({kind:'chat',orcaSessionId:'s'+i,state:'done',updatedAt:i,lastAssistantMessage:preview}))};
     const id=args[2].replace('orca_session_id:','');
     read.push(id);
@@ -72,4 +75,29 @@ test('preview hydration progresses past already cached sessions',async()=>{
   assert.equal(read.length,6);
   await service.read();
   assert.equal(new Set(read).size,8);
+});
+
+test('bot membership uses chat IDs, paused state overrides runtime, and temporary discovery errors preserve identity',async()=>{
+  let unavailable=false,paused=true;
+  const service=new OrcaSessionList({all:()=>[]},async args=>{
+    if(args[0]==='bot'&&args[1]==='list')return {bots:[{id:'bot-id',name:'Bot',paused}]};
+    if(args[0]==='bot'){
+      if(unavailable)throw Error('temporarily offline');
+      return {chats:[{id:'chat:orca_session_id:actual'},{id:'closed',closed:true}]};
+    }
+    return {agents:[
+      {kind:'chat',orcaSessionId:'actual',title:'Renamed chat',state:'working'},
+      {kind:'chat',orcaSessionId:'ordinary',title:'Bot',workspace:'Bot',state:'done'},
+      {kind:'chat',orcaSessionId:'closed',state:'done'}
+    ]};
+  });
+  let rows=await service.read();
+  assert.equal(rows.find(row=>row.id==='actual').bot.name,'Bot');
+  assert.equal(rows.find(row=>row.id==='actual').state,'paused');
+  assert.equal(rows.find(row=>row.id==='ordinary').bot,null);
+  assert.equal(rows.find(row=>row.id==='closed').bot,null);
+  unavailable=true;paused=false;
+  rows=await service.read();
+  assert.equal(rows.find(row=>row.id==='actual').bot.name,'Bot');
+  assert.equal(rows.find(row=>row.id==='actual').state,'working');
 });

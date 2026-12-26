@@ -1,11 +1,8 @@
 import React,{useEffect,useState} from 'react';
 import ChatMarkdown from './ChatMarkdown.jsx';
+import {stateLabels,runtimeState,groupStates} from './orca-overview-model.cjs';
 
 const api=window.michi;
-const states={
-  working:'作業中',blocked:'停止中',waiting:'待機中',idle:'待機中',done:'待機中',
-  failed:'失敗',unknown:'状態不明'
-};
 const actions={answer:'回答待ち',approval:'承認待ち',review:'レビュー待ち',unblock:'対応が必要'};
 // Keep existing preferences and read-result history across the consultation removal.
 const resultHistoryKey='maruta.secretary.readResults';
@@ -30,8 +27,18 @@ function groupByWorktree(sessions) {
   return [...groups.values()];
 }
 
-function WorkingBadge({count}) {
-  return <span className="orca-overview-state orca-overview-working">作業中{count!=null&&' '+count+'件'}</span>;
+function StatusBadge({state,count}) {
+  state=runtimeState(state);
+  return <span className={'orca-overview-state'+(state==='working'?' orca-overview-working':['failed','blocked','waiting'].includes(state)?' attention':'')}
+    data-state={state}>{stateLabels[state]}{count!=null&&' '+count+'件'}</span>;
+}
+
+function IdentityIcon({bot,group=false,Icon}) {
+  return <span className={'orca-overview-kind-icon'+(bot?' bot':'')} role="img" aria-label={bot?'Bot':group?'ワークツリー':'セッション'} title={bot?'Bot: '+bot.name:group?'ワークツリー':'Orcaセッション'}>
+    {bot?<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3v3M10 3h4M5 7h14v13H5zM2 11v5m20-5v5M9 12h.01M15 12h.01M9 16h6"/>
+    </svg>:<Icon name={group?'folder':'chat'} size={16}/>}
+  </span>;
 }
 
 function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,Icon}) {
@@ -53,7 +60,7 @@ function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,I
     if(event.currentTarget.open&&unread)onReadResult(id,action.resultKey);
   }}>
     <summary>
-      <strong>{title}</strong>
+      <strong className="orca-overview-session-title"><IdentityIcon bot={session.bot} Icon={Icon}/><span>{title}</span></strong>
       {showWorkspace&&<span className="orca-overview-session-workspace">
         <Icon name="folder" size={13}/><span>{workspace||'ワークツリー不明'}</span>
       </span>}
@@ -62,7 +69,7 @@ function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,I
         <span className="orca-overview-next-summary">{action.summary}</span>
       </span>}
       <span className="orca-overview-session-meta">
-        {state==='working'?<WorkingBadge/>:<span className="orca-overview-runtime-state">{states[state]||states.unknown}</span>}
+        <StatusBadge state={state}/>
         <span>{updatedAt>1?'更新 '+date.format(updatedAt):'更新日時不明'}</span>
       </span>
       {!label&&report&&<span className="orca-overview-session-preview">{report}</span>}
@@ -93,16 +100,18 @@ function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,I
 
 function WorktreeGroup({group,open,onToggle,Icon,renderSession}) {
   const confirmations=group.sessions.filter(session=>actions[session.action?.type]).length;
-  const working=group.sessions.filter(session=>session.state==='working').length;
+  const statuses=groupStates(group.sessions);
+  const bot=group.sessions[0]?.bot;
+  const groupBot=bot&&group.sessions.every(session=>session.bot?.id===bot.id)?bot:null;
   return <details className="orca-overview-worktree" open={open}>
     <summary onClick={event=>{event.preventDefault();onToggle(group.key);}}>
-      <Icon name="folder" size={15}/>
+      <IdentityIcon bot={groupBot} group Icon={Icon}/>
       <span className="orca-overview-worktree-name"><strong>{group.name}</strong>
         {group.repo&&group.repo!==group.name&&<small>{group.repo}</small>}
       </span>
       <span className="orca-overview-worktree-counts">
         {confirmations>0&&<span className="orca-overview-state attention">要対応 {confirmations}件</span>}
-        {working>0&&<WorkingBadge count={working}/>}
+        {statuses.map(status=><StatusBadge key={status.state} state={status.state} count={status.count}/>)}
         <small>{group.sessions.length}件</small>
       </span>
     </summary>

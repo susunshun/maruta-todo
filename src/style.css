@@ -740,6 +740,11 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .orca-overview-session>summary{display:grid;gap:5px;padding:9px 10px;list-style:none}
 .orca-overview-session>summary::-webkit-details-marker{display:none}
 .orca-overview-session>summary strong{overflow-wrap:anywhere}
+.orca-overview-session-title{display:flex;align-items:center;gap:7px}
+.orca-overview-session-title>span:last-child{min-width:0}
+.orca-overview-kind-icon{display:inline-flex;flex:none;color:#54759e}
+.orca-overview-kind-icon.bot{color:#785b98}
+.orca-overview-worktree>summary>.orca-overview-kind-icon{margin-top:2px}
 .orca-overview-session>summary strong::after{content:" ›";color:#537595}
 .orca-overview-session[open]>summary{background:#eaf2fd;border-bottom:1px solid #d6e2ef}
 .orca-overview-session[open]>summary strong::after{content:" ﹀"}

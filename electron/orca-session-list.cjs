@@ -5,13 +5,36 @@ const {classifySessionReport}=require('./orca-attention.cjs');
 const {redact}=require('./redact.cjs');
 
 class OrcaSessionList {
-  constructor(store,request=query){this.store=store;this.request=request;this.fullReports=new Map();}
+  constructor(store,request=query){this.store=store;this.request=request;this.fullReports=new Map();this.botsBySession=new Map();}
   read(){
     if(!this.pending)this.pending=this.collect().finally(()=>{this.pending=null;});
     return this.pending;
   }
+  async identifyBots(){
+    // Agent/workspace names are editable, so only the official bot chat membership identifies a bot.
+    let bots;
+    try{({bots}=await this.request(['bot','list']));}catch{return this.botsBySession;}
+    if(!Array.isArray(bots))return this.botsBySession;
+    const previous=this.botsBySession,next=new Map();
+    await Promise.all(bots.map(async bot=>{
+      const identity={id:bot.id,name:bot.name,paused:bot.paused===true};
+      try{
+        const {chats}=await this.request(['bot','chats','--bot',bot.name]);
+        for(const chat of chats){
+          if(chat.closed)continue;
+          const id=chat.id.replace(/^chat:/,'').replace(/^orca_session_id:/,'');
+          next.set(id,identity);
+        }
+      }catch{
+        // A temporarily unavailable bot must not lose its identity on every refresh.
+        for(const [id,known] of previous)if(known.id===bot.id)next.set(id,identity);
+      }
+    }));
+    this.botsBySession=next;
+    return next;
+  }
   async collect(){
-    const {agents}=await this.request(['agent','list']);
+    const [{agents},botsBySession]=await Promise.all([this.request(['agent','list']),this.identifyBots()]);
     const byId=new Map();
     for(const row of agents){
       if((row.hostId&&row.hostId!=='local')||!['chat','terminal'].includes(row.kind)||!row.orcaSessionId)continue;
@@ -43,12 +66,14 @@ class OrcaSessionList {
         this.fullReports.set(id,{version,body,retryAt});
       }));
     return [...byId].map(([id,a])=>{
+      const bot=botsBySession.get(id)||null;
+      const state=bot?.paused?'paused':a.state||'unknown';
       const cached=this.fullReports.get(id);
       const body=(cached?.version===JSON.stringify([a.updatedAt,a.lastAssistantMessage])?cached.body:a.lastAssistantMessage)||'';
-      const action=a.state==='working'?null:classifySessionReport(body,{blocked:a.state==='blocked',failed:a.state==='failed'});
+      const action=state==='working'?null:classifySessionReport(body,{blocked:state==='blocked',failed:state==='failed'});
       if(action?.type==='result')action.resultKey=createHash('sha256').update(JSON.stringify([a.updatedAt,a.lastAssistantMessage])).digest('hex');
       return {id,title:a.title||id,workspace:a.workspace||'',worktreeId:a.worktreeId||'',repo:a.repo||'',
-        state:a.state||'unknown',updatedAt:a.updatedAt||0,action,report:redact(body).slice(0,700),artifact:'',
+        state,bot,updatedAt:a.updatedAt||0,action,report:redact(body).slice(0,700),artifact:'',
         todos:links.filter(link=>link.sessionId===id).map(({sessionId,linkedTitle,...todo})=>todo)};
     }).sort((a,b)=>b.updatedAt-a.updatedAt||a.id.localeCompare(b.id));
   }
