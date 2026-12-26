@@ -225,3 +225,18 @@ Node回帰は **249件成功、失敗0**。Swiftの混在表示・通常ナビ�
 旧TODO/PetsをAppKitの通常終了で終了し、保存確認は出ませんでした。新版はTODO PID58080、同梱Pets PID58082で、実行パスはそれぞれ `release/Maruta TODO.app/Contents/MacOS/Maruta` と `release/Maruta TODO.app/Contents/Resources/app/dist/Maruta Pets.app/Contents/MacOS/MarutaPets` です。Petsは実一覧の11件と照会エラーなしを確認し、ユーザーの旧 `marutaBotReadReplies` は起動前後の比較で同一でした。旧版は `release/Maruta TODO.previous-read-state-20261226.app` に保持しています。
 
 最終起動のTODOは、macOSのSecurityAgentが「Maruta TODOがキーチェーン内の“Maruta TODO Safe Storage”に保存されている機密情報を使用しようとしています」と表示し、ログインキーチェーンのパスワード入力で待機しています。プロセスのメインスレッドもSecurityServerのdecrypt応答待ちで、保存パスワードのOS確認であることを確認しました。パスワード入力や許可・拒否は代行せず、ユーザーへMac上での確認を依頼しました。直前の同じ修正を含む起動では通常プロファイルのTODO画面を確認済みですが、最終署名後の起動完了はこの許可後に再確認する必要があります。強制終了・ユーザー履歴の初期化・実Botへのテスト投稿・公開・マージは行っていません。
+
+### キーチェーン許可後の完了確認
+
+ユーザーがMac上で許可した後、TODO PID58080がAccessibility要求へ正常に応答し、通常プロファイル `~/Library/Application Support/Maruta TODO/electron` のメイン画面と、実データのワークツリー別セッション表を確認しました。同梱Pets PID58082も同じreleaseバンドルで動作し、実一覧11件・取得／保存エラーなしを確認しました。ユーザーの旧UserDefaults既読辞書は起動前と許可後で同一で、初期化はしていません。起動待ちは解消しています。
+
+### Petsから一覧への自動反映の追加実測
+
+`Electron test/orca-read-state-ui.cjs --automatic-only` を追加し、Bot・通常・操作しない別セッションの3件を未読として隔離表示しました。最初にワークツリー別一覧を表示した後、TODOの更新・展開・表示切替・list IPC呼び出しは一切行っていません。DOMは観測とスクリーンショット取得のみで、製品の自動5秒更新をそのまま使っています。
+
+| Petsで開いた通知 | クリック開始→TODOの新着消失 | 共有記録の保存→TODOの新着消失 | 自動リスト取得 |
+|---|---:|---:|---:|
+| Bot | 3.776秒 | 3.617秒 | 1回 |
+| 通常セッション | 4.586秒 | 4.459秒 | 1回 |
+
+どちらも自動更新のみで対象行の「新着結果」が消え、「結果あり」へ変わりました。Bot確認後も通常と別セッションの未読が残り、通常確認後も操作しない別セッションは未読のままでした。CLI成功応答は隔離fixtureであり、実Botへの投稿やユーザーの未読消費はしていません。実Native Petsの通知ボタン操作・共有ファイルへの保存・表示中のElectron一覧の自動更新を通した観測値です。追加確認で製品コードの変更は不要でした。

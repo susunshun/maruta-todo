@@ -4,10 +4,13 @@ const {app}=require('electron'),fs=require('node:fs'),os=require('node:os'),path
 const {execFile:execCallback,execFileSync,spawn}=require('node:child_process'),{promisify}=require('node:util');
 const exec=promisify(execCallback),assert=require('node:assert/strict');
 const {SessionReceipts,replyRevision}=require('../electron/session-receipts.cjs');
+const automaticOnly=process.argv.includes('--automatic-only');
+const automaticFetches=[];
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'maruta-read-ui-'));
 app.setPath('appData',dir);app.setPath('userData',path.join(dir,'profile'));process.env.MICHI_DATA_DIR=path.join(dir,'store');
 const receiptsDir=path.join(dir,'Maruta TODO/session-receipts-v1'),receipts=new SessionReceipts(receiptsDir),fixture=path.join(dir,'fixture.json');
 let data={sessions:[{id:'fixture-normal',title:'Normal Reply',body:'結果：保存A',context:'依頼A',time:100},{id:'fixture-bot',title:'Bot Reply',body:'結果：保存A',context:'依頼A',time:100,bot:true}],fail:true};
+if(automaticOnly){data.fail=false;data.sessions.push({id:'fixture-untouched',title:'Untouched Reply',body:'結果：別セッション',context:'別の依頼',time:90});}
 function write(){fs.writeFileSync(fixture,JSON.stringify(data));}
 write();
 const orca=require('../electron/orca.cjs');
@@ -17,6 +20,7 @@ orca.query=async args=>{
  if(args[0]==='bot')return args[1]==='chats'?{chats:[{id:'fixture-bot'}]}:{items:[]};
  if(args[0]==='project'||args[0]==='worktree')return {};
  if(args[1]==='read'){const r=rows.find(r=>r.id===args[2].replace('orca_session_id:',''));return {orcaSessionId:r.id,entries:[{kind:'message',role:'user',text:r.context},{kind:'message',role:'assistant',text:r.body}]};}
+ automaticFetches.push(Date.now());
  return {agents:rows.map(r=>({kind:'chat',orcaSessionId:r.id,state:'done',title:r.title,worktreeId:'fixture::'+r.id,workspace:'Test',updatedAt:r.time,lastAssistantMessage:r.body}))};
 };
 const {OrcaSessionList}=require('../electron/orca-session-list.cjs');
@@ -53,6 +57,32 @@ app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',
    try{await computer(['click','--app',target,'--element-index',match[1]]);}catch(e){if(!e.message.includes('element_not_found'))throw e;const fresh=await computer(['get-app-state','--app',target,'--query',title,'--no-screenshot']);const id=fresh.snapshot.treeText.match(new RegExp('\\n\\s*(\\d+) button '+title))[1];await computer(['click','--app',target,'--element-index',id]);}
   }
   const key=r=>replyRevision(r.id,r.body,r.context);
+  if(automaticOnly){
+    await until(async()=> (await text('fixture-untouched')).includes('新着結果'));
+    fs.writeFileSync(path.join(dir,'automatic-before.png'),(await win.webContents.capturePage()).toPNG());
+    const measurements=[];
+    for(const id of ['fixture-bot','fixture-normal']){
+      const row=data.sessions.find(r=>r.id===id),clickAt=Date.now(),fetchesBefore=automaticFetches.length;
+      await petClick(row.title);
+      await until(()=>receipts.has(id,key(row)));
+      const receiptAt=fs.statSync(receipts.file(id,key(row))).mtimeMs;
+      // DOM observation only: never click refresh, change views, open reports or call list IPC.
+      await until(async()=>!(await text(id)).includes('新着結果'));
+      const observedAt=Date.now();
+      assert((await text('fixture-untouched')).includes('新着結果'),'Another unread was consumed');
+      if(id==='fixture-bot')assert((await text('fixture-normal')).includes('新着結果'),'Normal unread was consumed by Bot');
+      assert(automaticFetches.length>fetchesBefore,'No automatic list fetch observed');
+      measurements.push({id,fromNotificationClickMs:observedAt-clickAt,fromReceiptMs:Math.round(observedAt-receiptAt),automaticFetches:automaticFetches.length-fetchesBefore,untouchedUnread:true});
+      fs.writeFileSync(path.join(dir,'automatic-after-'+id+'.png'),(await win.webContents.capturePage()).toPNG());
+      if(id==='fixture-bot')await toggle();
+    }
+    assert.equal(await js(`localStorage.getItem('maruta.secretary.readResults')`),legacy);
+    fs.writeFileSync(path.join(dir,'automatic-measurements.json'),JSON.stringify(measurements,null,2));
+    console.log('Automatic-only live UI passed: no TODO interaction after initial display; Bot and normal consumed independently; third unread retained');
+    console.log(JSON.stringify(measurements));console.log('Evidence: '+dir);
+    pet.kill('SIGTERM');app.exit(0);return;
+  }
+
   await petClick('Bot Reply');await computer(['wait','--app',target,'--text','前面に開けません']);
   assert(!receipts.has('fixture-bot',key(data.sessions[1])),'Failed navigation acknowledged a reply');
   data.fail=false;data.sessions.forEach(r=>r.time++);write();
