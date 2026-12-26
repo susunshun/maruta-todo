@@ -8,6 +8,7 @@ const actions={answer:'回答待ち',approval:'承認待ち',review:'レビュ�
 const resultHistoryKey='maruta.secretary.readResults';
 const sessionViewKey='maruta.secretary.sessionView';
 const date=new Intl.DateTimeFormat('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+const clock=new Intl.DateTimeFormat('ja-JP',{hour:'2-digit',minute:'2-digit'});
 
 function loadReadResults(){
   try {return new Map(JSON.parse(localStorage.getItem(resultHistoryKey))??[]);}
@@ -28,7 +29,16 @@ function IdentityIcon({bot,group=false,Icon}) {
   </span>;
 }
 
-function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,Icon}) {
+function SessionStatus({session,resultRead}) {
+  const {action,state}=session;
+  const label=action?.type==='result'?(resultRead?'結果あり':'新着結果'):actions[action?.type];
+  return <span className="orca-table-status">
+    {label&&<span className={'orca-overview-state'+(actions[action?.type]?' attention':action?.type==='result'&&!resultRead?' fresh':'')}>{label}</span>}
+    <StatusBadge state={state}/>
+  </span>;
+}
+
+function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,compact=false,Icon}) {
   const [places,setPlaces]=useState(null),[error,setError]=useState(''),[opening,setOpening]=useState(false);
   const {id,title,workspace,state,todos,report,action,artifact,updatedAt}=session;
   const label=action?.type==='result'?(resultRead?'結果あり':'新着結果'):actions[action?.type];
@@ -43,11 +53,12 @@ function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,I
     } catch(e){setError(e.message);}
     finally{setOpening(false);}
   }
-  return <details className="orca-overview-session" onToggle={event=>{
+  return <details className={'orca-overview-session'+(compact?' orca-table-session':'')} onToggle={event=>{
     if(event.currentTarget.open&&unread)onReadResult(id,action.resultKey);
   }}>
     <summary>
       <strong className="orca-overview-session-title"><IdentityIcon bot={session.bot} Icon={Icon}/><span>{title}</span></strong>
+      {compact?<span className="orca-table-preview">{action?.summary||report||'表示できる作業履歴はまだありません。'}</span>:<>
       {showWorkspace&&<span className="orca-overview-session-workspace">
         <Icon name="folder" size={13}/><span>{workspace||'ワークツリー不明'}</span>
       </span>}
@@ -60,6 +71,7 @@ function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,I
         <span>{updatedAt>1?'更新 '+date.format(updatedAt):'更新日時不明'}</span>
       </span>
       {!label&&report&&<span className="orca-overview-session-preview">{report}</span>}
+      </>}
     </summary>
     <div className="orca-overview-session-body">
       {!showWorkspace&&workspace&&<small>{workspace}</small>}
@@ -85,28 +97,27 @@ function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,I
   </details>;
 }
 
-function WorktreeGroup({group,Icon,renderSession}) {
-  const confirmations=group.sessions.filter(session=>actions[session.action?.type]).length;
-  const statuses=groupStates(group.sessions);
-  const bot=group.sessions[0]?.bot;
-  const groupBot=bot&&group.sessions.every(session=>session.bot?.id===bot.id)?bot:null;
-  return <section className="orca-overview-worktree" data-worktree-key={group.key} aria-label={group.projectName+' / '+group.name}>
-    <header className="orca-overview-worktree-header">
-      <IdentityIcon bot={groupBot} group Icon={Icon}/>
-      <span className="orca-overview-worktree-name"><strong>{group.projectName}</strong>
-        <small className="orca-overview-worktree-label">ワークツリー: {group.name}</small>
-        {group.disambiguation&&group.disambiguation!==group.repo&&<small className="orca-overview-worktree-path">{group.disambiguation}</small>}
-      </span>
-      <span className="orca-overview-worktree-counts">
-        {confirmations>0&&<span className="orca-overview-state attention">要対応 {confirmations}件</span>}
-        {statuses.map(status=><StatusBadge key={status.state} state={status.state} count={status.count}/>)}
-        <small>{group.sessions.length}件</small>
-      </span>
-    </header>
-    <div className="orca-overview-worktree-sessions">
-      {group.sessions.map(renderSession)}
-    </div>
-  </section>;
+function WorktreeTable({groups,Icon,renderSession,readResults}) {
+  return <div className="orca-table-wrap" role="region" aria-label="ワークツリー別セッション表" tabIndex="0">
+    <table className="orca-compact-table">
+      <caption className="sr-only">ワークツリーごとにまとめたOrcaセッション。セッション名から詳細と操作を開けます。</caption>
+      <colgroup><col className="orca-col-project"/><col className="orca-col-worktree"/><col className="orca-col-session"/><col className="orca-col-state"/><col className="orca-col-update"/></colgroup>
+      <thead><tr>{['プロジェクト','ワークツリー','セッション','状態','更新'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
+      {groups.map(group=><tbody key={group.key} className="orca-table-group" data-worktree-key={group.key} aria-label={group.projectName+' / '+group.name}>
+        {group.sessions.map((session,index)=><tr key={session.id} className={'orca-table-row'+(index===0?' group-start':'')} data-session-id={session.id}>
+          <td className={index?'orca-table-repeat-project':''} title={groupStates(group.sessions).map(status=>status.label+' '+status.count+'件').join(' / ')}>
+            <span className="orca-table-project"><IdentityIcon bot={session.bot} group Icon={Icon}/><strong>{group.projectName}</strong></span>
+          </td>
+          <td><span className="orca-table-worktree">{session.bot?<IdentityIcon bot={session.bot} Icon={Icon}/>:<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 6v12m0-6h6a6 6 0 0 0 6-6"/><circle cx="6" cy="4" r="2"/><circle cx="6" cy="20" r="2"/><circle cx="18" cy="4" r="2"/></svg>}<span>{session.bot?'Bot · ':''}{group.name}</span></span>
+            {group.disambiguation&&<small className="orca-table-path" title={group.disambiguation}>{group.disambiguation}</small>}
+          </td>
+          <td>{renderSession(session,true)}</td>
+          <td><SessionStatus session={session} resultRead={readResults.get(session.id)===session.action?.resultKey}/></td>
+          <td>{session.updatedAt>1?<time title={date.format(session.updatedAt)} dateTime={new Date(session.updatedAt).toISOString()}>{clock.format(session.updatedAt)}</time>:<span title="更新日時不明">—</span>}</td>
+        </tr>)}
+      </tbody>)}
+    </table>
+  </div>;
 }
 
 export default function OrcaOverview(props) {
@@ -134,8 +145,8 @@ export default function OrcaOverview(props) {
       return next;
     });
   }
-  function renderSession(session){
-    return <SessionCard key={session.id} session={session} Icon={props.Icon} showWorkspace={showSessions}
+  function renderSession(session,compact=false){
+    return <SessionCard key={session.id} session={session} Icon={props.Icon} showWorkspace={showSessions} compact={compact}
       onOpenTask={props.onOpenTask} onReadResult={markResultRead}
       resultRead={readResults.get(session.id)===session.action?.resultKey}/>;
   }
@@ -166,8 +177,7 @@ export default function OrcaOverview(props) {
             <button type="button" aria-pressed={!showSessions} onClick={()=>changeSessionView(false)}>ワークツリー別</button>
             <button type="button" aria-pressed={showSessions} onClick={()=>changeSessionView(true)}>セッション別</button>
           </div>
-          {showSessions?sessions.map(renderSession):groups.map(group=><WorktreeGroup key={group.key} group={group}
-            Icon={props.Icon} renderSession={renderSession}/>)}
+          {showSessions?sessions.map(session=>renderSession(session)):<WorktreeTable groups={groups} Icon={props.Icon} renderSession={renderSession} readResults={readResults}/>}
           {status==='loading'&&<p className="muted" role="status">セッションを確認中…</p>}
           {status==='ready'&&!sessions.length&&<p className="muted">表示できるOrcaセッションはありません。</p>}
           {status!=='ready'&&status!=='loading'&&<p className="orca-overview-error" role="alert">{status}</p>}
