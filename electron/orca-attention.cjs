@@ -1,5 +1,5 @@
 'use strict';
-const {redact}=require('./secretary.cjs');
+const {redact}=require('./redact.cjs');
 
 const explicit={
   '回答待ち':'answer','承認待ち':'approval','レビュー待ち':'review','対応が必要':'unblock'

@@ -1,145 +1,9 @@
 import AppKit
 import ImageIO
-import SQLite3
 
 private let hideRequest = Notification.Name("local.maruta.todo.pets.hide")
-private let visibilityFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+private let visibilityFile = ProcessInfo.processInfo.environment["MARUTA_PETS_VISIBILITY_FILE"].map { URL(fileURLWithPath:$0) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("Maruta Pets/visibility.json")
-
-struct AgentList: Decodable {
-    struct Result: Decodable {
-        struct Agent: Decodable, Equatable {
-            let state: String
-            let title, agent, repo, workspace, orcaSessionId, paneKey, worktreeId: String?
-        }
-        let agents: [Agent]
-        let truncated: Bool
-    }
-    let result: Result
-}
-
-struct WorktreeSummary: Decodable {
-    struct Result: Decodable {
-        struct Worktree: Decodable {
-            struct Pane: Decodable {
-                let paneKey, state, orcaSessionId: String?
-                let stateStartedAt: Int64?
-            }
-            let agents: [Pane]
-        }
-        let worktrees: [Worktree]
-        let truncated: Bool
-        let totalCount: Int
-    }
-    let result: Result
-}
-
-struct ReadState: Decodable {
-    let acknowledgedAgentsByPaneKey: [String: Int64]?
-    let activityClearedAtByPaneKey: [String: Int64]?
-
-    func isUnread(_ key: String, since start: Int64) -> Bool {
-        start > max(acknowledgedAgentsByPaneKey?[key] ?? 0, activityClearedAtByPaneKey?[key] ?? 0)
-    }
-
-    // Orca's CLI exposes workspace unread flags. Pane acknowledgements live in the active profile.
-    static func load() throws -> ReadState {
-        let root = ProcessInfo.processInfo.environment["ORCA_USER_DATA_PATH"].map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("orca")
-        struct ProfileIndex: Decodable { let activeProfileId: String }
-        let index = try JSONDecoder().decode(ProfileIndex.self, from: Data(contentsOf: root.appendingPathComponent("orca-profile-index.json")))
-        let path = root.appendingPathComponent("profiles").appendingPathComponent(index.activeProfileId)
-            .appendingPathComponent("profile-state.db").path
-        var db: OpaquePointer?
-        defer { sqlite3_close(db) }
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { throw CocoaError(.fileReadUnknown) }
-        var query: OpaquePointer?
-        defer { sqlite3_finalize(query) }
-        guard sqlite3_prepare_v2(db, "SELECT payload FROM profile_state_documents WHERE domain='ui'", -1, &query, nil) == SQLITE_OK,
-              sqlite3_step(query) == SQLITE_ROW, let bytes = sqlite3_column_blob(query, 0) else { throw CocoaError(.fileReadUnknown) }
-        return try JSONDecoder().decode(Self.self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(query, 0))))
-    }
-}
-
-struct Activity {
-    let label: String
-    let color: NSColor
-    var working = false
-    var attention = false
-
-    var sessions: [AgentList.Result.Agent] = []
-    var listNotice: String? = "接続中…"
-
-    var unreadBadge: String?
-
-    static let offline = Activity(label: "Orca 接続待ち", color: .lightGray, listNotice: "Orca に接続できません")
-
-    static func fetch<T: Decodable>(_ type: T.Type, _ arguments: [String]) throws -> T {
-        let process = Process()
-        let path = ProcessInfo.processInfo.environment["ORCA_CLI_COMMAND"]
-            ?? "/Applications/Orca.app/Contents/Resources/bin/orca"
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = arguments + [ "--environment", "local", "--json"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: timeout)
-        defer { timeout.cancel() }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw CocoaError(.fileReadUnknown) }
-        return try JSONDecoder().decode(type, from: data)
-    }
-
-    static func unreadCompletions(_ completed: [AgentList.Result.Agent]) throws -> [AgentList.Result.Agent] {
-        guard !completed.isEmpty else { return [] }
-        let args = ["worktree", "ps"]
-        var summary = try fetch(WorktreeSummary.self, args).result
-        if summary.truncated {
-            summary = try fetch(WorktreeSummary.self, args + ["--limit", String(summary.totalCount)]).result
-        }
-        let readState = try ReadState.load()
-        let unreadIDs = Set(summary.worktrees.flatMap(\.agents).compactMap { pane -> String? in
-            guard pane.state == "done", let key = pane.paneKey, let start = pane.stateStartedAt,
-                  readState.isUnread(key, since: start) else { return nil }
-            return pane.orcaSessionId
-        })
-        return completed.filter { $0.orcaSessionId.map(unreadIDs.contains) == true }
-    }
-
-    static func read() -> Activity {
-        do {
-            let result = try fetch(AgentList.self, ["agent", "list"]).result
-            let groups = Dictionary(grouping: result.agents, by: \.state)
-            var sessions = groups["working"] ?? []
-            var notice = result.truncated ? "取得できたセッションのみ表示しています" : nil
-            var unreadKnown = true
-            do {
-                sessions += try unreadCompletions(groups["done"] ?? [])
-            } catch {
-                unreadKnown = false
-                notice = "完了セッションの未読状態を取得できません"
-            }
-            let unread = sessions.count - (groups["working"]?.count ?? 0)
-            let badge = unreadKnown && unread > 0 ? String(unread) + (result.truncated ? "+" : "") : nil
-            for (state, label, color) in [("blocked", "ブロック中", NSColor.systemOrange),
-                                         ("waiting", "入力待ち", .systemYellow),
-                                         ("working", "作業中", .systemMint)] {
-                if let count = groups[state]?.count {
-                    return Activity(label: "\(label)  \(count)\(result.truncated ? "+" : "")",
-                                    color: color, working: state == "working", attention: state != "working",
-                                    sessions: sessions, listNotice: notice, unreadBadge: badge)
-                }
-            }
-            if !sessions.isEmpty {
-                return Activity(label: "完了・未読  \(sessions.count)", color: .systemBlue, sessions: sessions, listNotice: notice, unreadBadge: badge)
-            }
-            return Activity(label: result.truncated ? "一部のみ取得" : "ひと休み", color: .lightGray, sessions: sessions, listNotice: notice, unreadBadge: badge)
-        } catch { return .offline }
-    }
-}
 
 private enum PetStyle: String, CaseIterable {
     case classic = "dog"
@@ -270,7 +134,8 @@ final class PetView: NSView {
 }
 
 private final class SessionRow: NSButton {
-    var session: AgentList.Result.Agent?
+    var session: BotSession?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 final class Companion: NSObject, NSApplicationDelegate {
@@ -279,7 +144,7 @@ final class Companion: NSObject, NSApplicationDelegate {
     var item: NSStatusItem!
     let list = NSPopover()
     let rowsView = NSView()
-    private var displayedSessions: [AgentList.Result.Agent]?
+    private var displayedSessions: [BotSession]?
     private var displayedNotice: String?
     private var displayedAttention: String?
     private var navigationMessage: String?
@@ -324,14 +189,16 @@ final class Companion: NSObject, NSApplicationDelegate {
         }
         list.contentViewController = controller
         list.animates = false
-        pet.toolTip = "クリックでセッション一覧を開閉"
+        pet.toolTip = "クリックでOrcaセッション一覧を開閉"
         pet.onToggle = { [weak self] in self?.toggleList() }
         pet.onDragEnd = { [weak self] in self?.keepOnScreen() }
         pet.onDrag = { [weak self] in self?.list.close() }
     }
 
     func updateList() {
-        let activity = pet.activity
+        let activity = pet.activity.refreshedReads()
+        pet.activity = activity
+        pet.needsDisplay = true
         let notice = [activity.listNotice, navigationMessage].compactMap { $0 }.joined(separator: "\n")
         let attention = activity.attention ? activity.label : nil
         guard displayedSessions != activity.sessions || displayedNotice != notice || displayedAttention != attention else { return }
@@ -349,34 +216,37 @@ final class Companion: NSObject, NSApplicationDelegate {
             entries.append((field, ceil(height) + 5))
         }
         if let attention { label(attention, color: activity.color) }
-        for (state, name, color) in [("working", "作業中", NSColor.systemTeal), ("done", "完了・未読", .systemPurple)] {
-            let sessions = activity.sessions.filter { $0.state == state }
-            guard !sessions.isEmpty else { continue }
-            label("\(name)  \(sessions.count)", color: color)
-            for session in sessions {
-                let title = [session.title, session.orcaSessionId, session.agent].compactMap { $0 }.first { !$0.isEmpty } ?? "名称未設定"
-                let subtitle = [session.agent, session.repo, session.workspace].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        for section in PetSection.grouped(activity.sessions) {
+            let color: NSColor = section.state == "working" ? .systemTeal : section.state == "done" ? .systemPurple : .secondaryLabelColor
+            let unread = section.unreadCount > 0 ? " · 新着返信 \(section.unreadCount)件" : ""
+            label("\(section.title)  \(section.sessions.count)件" + unread, color:color)
+            for session in section.sessions {
+                let owner = session.isBot ? "Bot · " + session.bot : "セッション · " + (session.location?.workspace ?? "所属不明")
+                let subtitle = owner + " · " + (PetSection.names[session.state] ?? "状態不明") + (session.unread ? " · 新着返信" : "")
                 let row = SessionRow()
+                row.image = NSImage(systemSymbolName: session.isBot ? "cpu" : "bubble.left", accessibilityDescription: session.isBot ? "Bot" : "セッション")
+                row.image?.size = NSSize(width: 14, height: 14)
+                row.imagePosition = .imageLeft
+                row.imageScaling = .scaleProportionallyDown
                 row.session = session
                 row.isBordered = false
                 row.alignment = .left
                 row.cell?.wraps = true
-                let text = NSMutableAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor])
-                if !subtitle.isEmpty {
-                    text.append(NSAttributedString(string: "\n" + subtitle, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
-                }
+                let text = NSMutableAttributedString(string: session.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor])
+                text.append(NSAttributedString(string: "\n" + subtitle, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
                 row.attributedTitle = text
                 row.target = self
                 row.action = #selector(openSession(_:))
-                row.isEnabled = session.orcaSessionId != nil
-                row.toolTip = "Orca で「\(title)」を開く"
+                row.toolTip = session.isBot ? "Orca で「\(session.bot) / \(session.title)」を開く"
+                    : session.location?.kind == "terminal" ? "Orcaで「\(session.title)」のターミナルを開く"
+                    : "Orcaで「\(session.location?.workspace ?? "")」のワークツリーを開く（対象チャットはOrcaで選択）: \(session.title)"
                 row.setAccessibilityLabel(row.toolTip)
-                let size = text.boundingRect(with: NSSize(width: width-14, height: 1000), options: [.usesLineFragmentOrigin, .usesFontLeading])
+                let size = text.boundingRect(with: NSSize(width: width-36, height: 1000), options: [.usesLineFragmentOrigin, .usesFontLeading])
                 entries.append((row, ceil(size.height) + 10))
             }
         }
         if !notice.isEmpty { label(notice, color: .secondaryLabelColor) }
-        if entries.isEmpty { label("作業中・未読の完了セッションはありません", color: .secondaryLabelColor) }
+        if entries.isEmpty { label("表示できるセッションはありません", color: .secondaryLabelColor) }
         let height = entries.reduce(CGFloat.zero) { $0 + $1.1 }
         rowsView.setFrameSize(NSSize(width: width+4, height: height))
         var y = height
@@ -389,34 +259,28 @@ final class Companion: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openSession(_ row: SessionRow) {
-        guard !navigating, let session = row.session, let id = session.orcaSessionId else { return }
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.stablyai.orca").first,
-              let contents = app.bundleURL?.appendingPathComponent("Contents"),
-              let helper = Bundle.main.url(forResource: "open-session", withExtension: "cjs") else {
-            navigationMessage = "Orca を起動してから、もう一度クリックしてください。"
-            updateList()
-            return
-        }
+        guard !navigating, let session = row.session else { return }
         navigating = true
         navigationMessage = nil
-        let process = Process()
-        process.executableURL = contents.appendingPathComponent("Helpers/Orca Agents.app/Contents/MacOS/Orca Agents")
-        process.arguments = [helper.path, contents.path, id, session.paneKey ?? "", session.worktreeId ?? ""]
-        process.standardError = FileHandle.nullDevice
         func finish(_ success: Bool) {
             navigating = false
             if success {
+                do {
+                    if !session.revision.isEmpty { try SessionReceipts().acknowledge(session.id, session.revision) }
+                } catch {
+                    navigationMessage = "既読状態を保存できませんでした。再試行してください。"
+                    updateList()
+                    return
+                }
+                pet.activity = pet.activity.refreshedReads()
                 closeList()
-                app.activate()
+                poll()
             } else {
-                navigationMessage = "セッションを開けませんでした。Orca のタブを確認してください。"
+                navigationMessage = session.isBot ? "Orcaを前面に開けませんでした。対象チャットとOrcaの状態を確認して再試行してください。" : "作業場所を開けませんでした。フォルダ型や移動したセッションはOrcaのサイドバーで確認してください。"
                 updateList()
             }
         }
-        process.terminationHandler = { task in
-            DispatchQueue.main.async { finish(task.terminationStatus == 0) }
-        }
-        do { try process.run() } catch { finish(false) }
+        PetsNavigation.open(session, completion: finish)
     }
 
     @objc func closeList() { list.close() }
@@ -527,7 +391,7 @@ final class Companion: NSObject, NSApplicationDelegate {
         DispatchQueue.global(qos: .utility).async {
             let activity = Activity.read()
             DispatchQueue.main.async {
-                self.pet.activity = activity
+                self.pet.activity = activity.refreshedReads()
                 if self.list.isShown { self.updateList() }
                 self.pet.needsDisplay = true
                 let badgeHint = activity.unreadBadge.map { "　未読 \($0)件" } ?? ""
@@ -539,13 +403,18 @@ final class Companion: NSObject, NSApplicationDelegate {
     }
 }
 
-if CommandLine.arguments.dropFirst().first == "--hide" {
-    DistributedNotificationCenter.default().postNotificationName(hideRequest, object: Bundle.main.bundlePath, userInfo: nil, deliverImmediately: true)
-    exit(0)
-}
+@main
+struct MarutaPets {
+    static func main() {
+        if CommandLine.arguments.dropFirst().first == "--hide" {
+            DistributedNotificationCenter.default().postNotificationName(hideRequest, object: Bundle.main.bundlePath, userInfo: nil, deliverImmediately: true)
+            exit(0)
+        }
 
-let application = NSApplication.shared
-let companion = Companion()
-application.setActivationPolicy(.accessory)
-application.delegate = companion
-application.run()
+        let application = NSApplication.shared
+        let companion = Companion()
+        application.setActivationPolicy(.accessory)
+        application.delegate = companion
+        application.run()
+    }
+}

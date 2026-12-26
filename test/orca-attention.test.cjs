@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const test=require('node:test');
-const {classifySessionReport}=require('../electron/secretary-attention.cjs');
+const {classifySessionReport}=require('../electron/orca-attention.cjs');
 
 test('explicit action takes precedence over completed work in the same report',()=>{
   const body='実装が完了しました。\n- **対応：承認待ち：公開を承認してください。**';
