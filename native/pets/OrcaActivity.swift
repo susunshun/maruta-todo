@@ -11,7 +11,7 @@ struct Activity {
 
     var unreadBadge: String?
 
-    static let offline = Activity(label: "Orca bots 接続待ち", color: .lightGray, listNotice: "Orca に接続できません")
+    static let offline = Activity(label: "Orca 接続待ち", color: .lightGray, listNotice: "Orca に接続できません")
 
     static func fetch<T: Decodable>(_ type: T.Type, _ arguments: [String]) throws -> T {
         let process = Process()
@@ -32,43 +32,65 @@ struct Activity {
         return try JSONDecoder().decode(type, from: data)
     }
 
+    private static var cachedBots: [BotList.Result.Bot] = []
+    private static var cachedChats: [String: [BotChats.Result.Chat]] = [:]
+
     static func read() -> Activity {
+        var notice: [String] = []
+        var agents: [AgentList.Result.Agent] = []
+        var bots: [BotList.Result.Bot] = []
+        var connected = false
         do {
-            let bots = try fetch(BotList.self, ["bot", "list"]).result.bots
-            var notice: [String] = []
-            var agents: [AgentList.Result.Agent] = []
+            let result = try fetch(AgentList.self, ["agent", "list"]).result
+            agents = result.agents
+            connected = true
+            if result.truncated == true { notice.append("セッションを一部のみ取得しています") }
+        } catch { notice.append("通常セッションを取得できません") }
+        do {
+            bots = try fetch(BotList.self, ["bot", "list"]).result.bots
+            cachedBots = bots
+            connected = true
+        } catch { bots = cachedBots; notice.append("Bot一覧を取得できません") }
+        guard connected else { return .offline }
+        let seen = UserDefaults.standard.dictionary(forKey: "marutaBotReadReplies") as? [String: String] ?? [:]
+        var sessions: [BotSession] = []
+        var botIDs: Set<String> = []
+        var workItems: [BotWork.Result.Item] = []
+        for bot in bots {
             do {
-                let result = try fetch(AgentList.self, ["agent", "list"]).result
-                agents = result.agents
-                if result.truncated == true { notice.append("作業状態を一部のみ取得しています") }
-            } catch { notice.append("作業状態を取得できません") }
-            let seen = UserDefaults.standard.dictionary(forKey: "marutaBotReadReplies") as? [String: String] ?? [:]
-            var sessions: [BotSession] = []
-            var workerWorking = 0, workerAttention = 0
-            for bot in bots {
-                do {
-                    let chats = try fetch(BotChats.self, ["bot", "chats", "--bot", bot.name]).result.chats
-                    sessions += BotSession.rows(bot: bot, chats: chats, agents: agents, seen: seen)
-                } catch { notice.append(bot.name + " のチャットを取得できません") }
-                do {
-                    let work = try fetch(BotWork.self, ["bot", "work", "list", "--bot", bot.name]).result.localActive
-                    let active = work.filter { $0.state == "working" }.count
-                    let waiting = work.count - active
-                    workerWorking += active
-                    workerAttention += waiting
-                    if !work.isEmpty { notice.append("\(bot.name) の担当作業: 作業中 \(active)件・入力/確認待ち \(waiting)件") }
-                } catch { notice.append(bot.name + " の担当作業を取得できません") }
+                let chats = try fetch(BotChats.self, ["bot", "chats", "--bot", bot.name]).result.chats
+                cachedChats[bot.name] = chats
+                botIDs.formUnion(chats.map { BotSession.sessionID($0.id) })
+                sessions += BotSession.rows(bot: bot, chats: chats, agents: agents, seen: seen)
+            } catch {
+                let chats = cachedChats[bot.name] ?? []
+                botIDs.formUnion(chats.map { BotSession.sessionID($0.id) })
+                sessions += BotSession.rows(bot: bot, chats: chats, agents: agents, seen: seen)
+                notice.append(bot.name + " のチャットを取得できません")
             }
-            sessions.sort { $0.updatedAt > $1.updatedAt }
-            let working = sessions.filter { $0.state == "working" }.count + workerWorking
-            let attention = sessions.filter { ["blocked", "waiting", "failed"].contains($0.state) }.count + workerAttention
-            let unread = sessions.filter(\.unread).count
-            let label = attention > 0 ? "入力・確認待ち  \(attention)" : working > 0 ? "作業中  \(working)" : unread > 0 ? "新着返信  \(unread)" : bots.isEmpty ? "Orca bots 未登録" : "ひと休み"
-            return Activity(label: label, color: attention > 0 ? .systemOrange : working > 0 ? .systemMint : .lightGray,
-                            working: working > 0, attention: attention > 0, sessions: sessions,
-                            listNotice: notice.isEmpty ? nil : notice.joined(separator: "\n"), unreadBadge: unread > 0 ? String(unread) : nil)
-        } catch { return .offline }
+            do {
+                let work = try fetch(BotWork.self, ["bot", "work", "list", "--bot", bot.name]).result.localActive
+                workItems += work
+                if !work.isEmpty { notice.append("\(bot.name) の担当作業: 作業中 \(work.filter { $0.state == "working" }.count)件・入力/確認待ち \(work.filter { $0.state != "working" }.count)件") }
+            } catch { notice.append(bot.name + " の担当作業を取得できません") }
+        }
+        sessions += BotSession.ordinary(agents: agents, excluding: botIDs, seen: seen)
+        sessions = BotSession.sorted(sessions)
+        let visibleIDs = Set(sessions.map { BotSession.sessionID($0.id) })
+        var workerWorking = 0, workerAttention = 0
+        for work in workItems {
+            // Workers now appear among ordinary sessions. Do not count an exact match twice.
+            if let dispatch = work.dispatchId,
+               let identity = try? fetch(PetWorkerReply.self, ["orchestration", "worker-show", "--dispatch", dispatch, "--full"]),
+               let id = identity.sessionID, visibleIDs.contains(id) { continue }
+            if work.state == "working" { workerWorking += 1 } else { workerAttention += 1 }
+        }
+        let working = sessions.filter { $0.state == "working" }.count + workerWorking
+        let attention = sessions.filter { ["blocked", "waiting", "failed"].contains($0.state) }.count + workerAttention
+        let unread = sessions.filter(\.unread).count
+        let label = attention > 0 ? "入力・確認待ち  \(attention)" : working > 0 ? "作業中  \(working)" : unread > 0 ? "新着返信  \(unread)" : "ひと休み"
+        return Activity(label: label, color: attention > 0 ? .systemOrange : working > 0 ? .systemMint : .lightGray,
+                        working: working > 0, attention: attention > 0, sessions: sessions,
+                        listNotice: notice.isEmpty ? nil : notice.joined(separator: "\n"), unreadBadge: unread > 0 ? String(unread) : nil)
     }
-
 }
-

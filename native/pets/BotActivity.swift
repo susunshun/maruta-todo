@@ -3,7 +3,7 @@ import CryptoKit
 
 struct BotWork: Decodable {
     struct Result: Decodable {
-        struct Item: Decodable { let state: String; let server: String? }
+        struct Item: Decodable { let state: String; let server: String?; var dispatchId: String? = nil }
         let items: [Item]
         var localActive: [Item] { items.filter { ($0.server == nil || $0.server == "local") && ["working", "waiting", "blocked"].contains($0.state) } }
     }
@@ -38,6 +38,13 @@ struct AgentList: Decodable {
             let state: String
             let orcaSessionId: String?
             let hostId: String?
+            var kind: String? = nil
+            var title: String? = nil
+            var workspace: String? = nil
+            var worktreeId: String? = nil
+            var paneKey: String? = nil
+            var updatedAt: Int64? = nil
+            var lastAssistantMessage: String? = nil
         }
         let agents: [Agent]
         let truncated: Bool?
@@ -49,7 +56,32 @@ struct BotSession: Equatable {
     let bot, id, title, state, revision: String
     let updatedAt: Int64
     let unread: Bool
-    var key: String { bot + ":" + id }
+    var location: PetLocation? = nil
+    var isBot: Bool { !bot.isEmpty }
+    var key: String { isBot ? bot + ":" + id : "session:" + Self.sessionID(id) }
+    static func ordinary(agents: [AgentList.Result.Agent], excluding botIDs: Set<String>, seen: [String: String]) -> [BotSession] {
+        var latest: [String: AgentList.Result.Agent] = [:]
+        for agent in agents {
+            guard let rawID = agent.orcaSessionId, !rawID.isEmpty,
+                  agent.hostId == nil || agent.hostId == "local",
+                  agent.kind == "chat" || agent.kind == "terminal" else { continue }
+            let id = sessionID(rawID)
+            guard !botIDs.contains(id) else { continue }
+            if let previous = latest[id], (previous.updatedAt ?? 0) >= (agent.updatedAt ?? 0) { continue }
+            latest[id] = agent
+        }
+        return latest.map { id, agent in
+            let revision = (agent.lastAssistantMessage?.isEmpty == false && agent.state != "working")
+                ? SHA256.hash(data: Data("\(agent.updatedAt ?? 0):\(agent.lastAssistantMessage ?? "")".utf8)).map { String(format: "%02x", $0) }.joined() : ""
+            return BotSession(bot: "", id: id, title: agent.title ?? "セッション", state: agent.state,
+                revision: revision, updatedAt: agent.updatedAt ?? 0,
+                unread: !revision.isEmpty && seen["session:" + id] != revision,
+                location: PetLocation(kind: agent.kind ?? "", worktreeID: agent.worktreeId ?? "", paneKey: agent.paneKey ?? "", workspace: agent.workspace ?? ""))
+        }
+    }
+    static func sorted(_ rows: [BotSession]) -> [BotSession] {
+        rows.sorted { $0.updatedAt == $1.updatedAt ? $0.key < $1.key : $0.updatedAt > $1.updatedAt }
+    }
     static func sessionID(_ id: String) -> String {
         var value = id
         if value.hasPrefix("chat:") { value = String(value.dropFirst(5)) }
@@ -68,5 +100,30 @@ struct BotSession: Equatable {
                               revision: revision, updatedAt: chat.lastActivityAt ?? 0,
                               unread: !revision.isEmpty && seen[bot.name + ":" + chat.id] != revision)
         }
+    }
+}
+
+struct PetLocation: Equatable {
+    let kind, worktreeID, paneKey, workspace: String
+}
+
+struct WorktreeOpenReply: Decodable {
+    let ok: Bool
+    let result: Result
+    struct Result: Decodable {
+        let worktreeId: String
+        let activated: Bool
+    }
+}
+
+struct PetWorkerReply: Decodable {
+    struct Result: Decodable {
+        struct Dispatch: Decodable { let processIncarnation: String? }
+        let dispatch: Dispatch
+    }
+    let result: Result
+    var sessionID: String? {
+        guard let incarnation = result.dispatch.processIncarnation, incarnation.hasPrefix("structured:") else { return nil }
+        return String(incarnation.dropFirst(11))
     }
 }

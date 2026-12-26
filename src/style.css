@@ -760,6 +760,8 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .orca-compact-table td{border-bottom:1px solid #dbe4ef;padding:10px 8px;vertical-align:middle;overflow-wrap:anywhere}
 .orca-compact-table th:first-child,.orca-compact-table td:first-child{padding-left:0}
 .orca-compact-table th:last-child,.orca-compact-table td:last-child{padding-right:0}
+.orca-compact-table th:nth-child(-n+4),.orca-compact-table td:nth-child(-n+4){padding-right:6px}
+.orca-compact-table th:nth-child(n+2):nth-child(-n+4),.orca-compact-table td:nth-child(n+2):nth-child(-n+4){padding-left:6px}
 .orca-compact-table tr.group-start td{border-top:1px solid #c7d7e9}
 .orca-compact-table tbody tr:hover{background:#ffffff6e}
 .orca-table-project{display:flex;align-items:center;gap:5px;color:#274870}
@@ -783,7 +785,7 @@ input::placeholder,textarea::placeholder{color:#8c9eb8}
 .orca-table-status [data-state=idle]{background:#eaf0f7;color:#61738f}
 .orca-compact-table time,.orca-table-update>span{font-size:9px;color:#8595ad;font-variant-numeric:tabular-nums;white-space:nowrap}
 .orca-compact-table tr:has(.orca-table-session[open]) td{vertical-align:top}
-.orca-col-update{width:7%}.orca-col-project{width:15%}.orca-col-worktree{width:12%}.orca-col-state{width:14%}.orca-col-session{width:52%}
+.orca-col-update{width:36px}.orca-col-project{width:78px}.orca-col-worktree{width:62px}.orca-col-state{width:72px}.orca-col-session{width:auto}
 @media(max-width:850px){.orca-compact-table{min-width:550px}}
 .orca-overview-working{display:inline-flex;align-items:center;gap:6px;background:#deecfb;color:#234d7b}
 .orca-overview-working::before{

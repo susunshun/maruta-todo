@@ -13,6 +13,6 @@ struct PetsCLISmoke {
             fputs("Pets received a partial CLI response\n", stderr)
             exit(1)
         }
-        print("Pets installed-CLI smoke passed: \(activity.sessions.count) bot chats; \(activity.label)")
+        print("Pets installed-CLI smoke passed: \(activity.sessions.filter(\.isBot).count) Bot chats + \(activity.sessions.filter { !$0.isBot }.count) ordinary sessions; \(activity.label)")
     }
 }

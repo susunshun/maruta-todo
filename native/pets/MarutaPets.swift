@@ -189,7 +189,7 @@ final class Companion: NSObject, NSApplicationDelegate {
         }
         list.contentViewController = controller
         list.animates = false
-        pet.toolTip = "クリックでOrca bots一覧を開閉"
+        pet.toolTip = "クリックでOrcaセッション一覧を開閉"
         pet.onToggle = { [weak self] in self?.toggleList() }
         pet.onDragEnd = { [weak self] in self?.keepOnScreen() }
         pet.onDrag = { [weak self] in self?.list.close() }
@@ -216,8 +216,13 @@ final class Companion: NSObject, NSApplicationDelegate {
         if let attention { label(attention, color: activity.color) }
         for session in activity.sessions {
             let names = ["working": "作業中", "done": "待機中", "idle": "待機中", "waiting": "入力待ち", "blocked": "ブロック中", "failed": "失敗", "paused": "一時停止", "unknown": "状態不明"]
-            let subtitle = session.bot + " · " + (names[session.state] ?? "状態不明") + (session.unread ? " · 新着返信" : "")
+            let owner = session.isBot ? "Bot · " + session.bot : "セッション · " + (session.location?.workspace ?? "所属不明")
+            let subtitle = owner + " · " + (names[session.state] ?? "状態不明") + (session.unread ? " · 新着返信" : "")
             let row = SessionRow()
+            row.image = NSImage(systemSymbolName: session.isBot ? "cpu" : "bubble.left", accessibilityDescription: session.isBot ? "Bot" : "セッション")
+            row.image?.size = NSSize(width: 14, height: 14)
+            row.imagePosition = .imageLeft
+            row.imageScaling = .scaleProportionallyDown
             row.session = session
             row.isBordered = false
             row.alignment = .left
@@ -227,13 +232,15 @@ final class Companion: NSObject, NSApplicationDelegate {
             row.attributedTitle = text
             row.target = self
             row.action = #selector(openSession(_:))
-            row.toolTip = "Orca で「\(session.bot) / \(session.title)」を開く"
+            row.toolTip = session.isBot ? "Orca で「\(session.bot) / \(session.title)」を開く"
+                : session.location?.kind == "terminal" ? "Orcaで「\(session.title)」のターミナルを開く"
+                : "Orcaで「\(session.location?.workspace ?? "")」のワークツリーを開く（対象チャットはOrcaで選択）: \(session.title)"
             row.setAccessibilityLabel(row.toolTip)
-            let size = text.boundingRect(with: NSSize(width: width-14, height: 1000), options: [.usesLineFragmentOrigin, .usesFontLeading])
+            let size = text.boundingRect(with: NSSize(width: width-36, height: 1000), options: [.usesLineFragmentOrigin, .usesFontLeading])
             entries.append((row, ceil(size.height) + 10))
         }
         if !notice.isEmpty { label(notice, color: .secondaryLabelColor) }
-        if entries.isEmpty { label("表示できるBotチャットはありません", color: .secondaryLabelColor) }
+        if entries.isEmpty { label("表示できるセッションはありません", color: .secondaryLabelColor) }
         let height = entries.reduce(CGFloat.zero) { $0 + $1.1 }
         rowsView.setFrameSize(NSSize(width: width+4, height: height))
         var y = height
@@ -258,7 +265,7 @@ final class Companion: NSObject, NSApplicationDelegate {
                 closeList()
                 poll()
             } else {
-                navigationMessage = "Orcaを前面に開けませんでした。対象チャットとOrcaの状態を確認して再試行してください。"
+                navigationMessage = session.isBot ? "Orcaを前面に開けませんでした。対象チャットとOrcaの状態を確認して再試行してください。" : "作業場所を開けませんでした。フォルダ型や移動したセッションはOrcaのサイドバーで確認してください。"
                 updateList()
             }
         }

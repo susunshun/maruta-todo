@@ -56,8 +56,9 @@ app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',
       await wait(()=>panel.querySelectorAll('.orca-overview-session').length===5);
       const table=panel.querySelector('.orca-compact-table');
       if(!table||JSON.stringify([...table.querySelectorAll('thead th')].map(th=>th.textContent))!==JSON.stringify(['更新','プロジェクト','ワークツリー','状態','セッション']))throw Error('Update-first table columns missing');
-      const widths=[...table.querySelectorAll('th')].map(e=>e.getBoundingClientRect().width),total=table.getBoundingClientRect().width;
-      for(const [index,ratio] of [0.07,0.15,0.12,0.14,0.52].entries())if(Math.abs(widths[index]/total-ratio)>0.005)throw Error('Incorrect column allocation');
+      const widths=[...table.querySelectorAll('th')].map(e=>e.getBoundingClientRect().width);
+      for(const [index,width] of [36,78,62,72].entries())if(Math.abs(widths[index]-width)>0.1)throw Error('Metadata columns must remain bounded');
+      if(widths[4]<700)throw Error('Remaining space not allocated to session');
       for(const row of table.querySelectorAll('tr[data-session-id]')){
         const cells=row.children;
         if(!cells[0].classList.contains('orca-table-update')||!cells[1].querySelector('.orca-table-project')||!cells[2].querySelector('.orca-table-worktree')||!cells[3].querySelector('.orca-table-status')||!cells[4].querySelector('.orca-table-session'))throw Error('Row cells do not match header order');
