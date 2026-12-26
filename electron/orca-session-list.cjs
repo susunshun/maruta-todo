@@ -3,12 +3,21 @@ const {createHash}=require('node:crypto');
 const {query}=require('./orca.cjs');
 const {classifySessionReport}=require('./orca-attention.cjs');
 const {redact}=require('./redact.cjs');
+const worktreeId=value=>typeof value==='string'?value.replace(/^id:/,'').normalize('NFC'):'';
 
 class OrcaSessionList {
-  constructor(store,request=query){this.store=store;this.request=request;this.fullReports=new Map();this.botsBySession=new Map();}
+  constructor(store,request=query){this.store=store;this.request=request;this.fullReports=new Map();this.botsBySession=new Map();this.worktreesById=new Map();}
   read(){
     if(!this.pending)this.pending=this.collect().finally(()=>{this.pending=null;});
     return this.pending;
+  }
+  async identifyWorktrees(){
+    let worktrees;
+    try{({worktrees}=await this.request(['worktree','list','--limit','10000']));}catch{return this.worktreesById;}
+    if(!Array.isArray(worktrees))return this.worktreesById;
+    this.worktreesById=new Map(worktrees.filter(row=>!row.hostId||row.hostId==='local')
+      .map(row=>[worktreeId(row.id),row]));
+    return this.worktreesById;
   }
   async identifyBots(){
     // Agent/workspace names are editable, so only the official bot chat membership identifies a bot.
@@ -34,7 +43,9 @@ class OrcaSessionList {
     return next;
   }
   async collect(){
-    const [{agents},botsBySession]=await Promise.all([this.request(['agent','list']),this.identifyBots()]);
+    const [{agents},botsBySession,worktreesById]=await Promise.all([
+      this.request(['agent','list']),this.identifyBots(),this.identifyWorktrees()
+    ]);
     const byId=new Map();
     for(const row of agents){
       if((row.hostId&&row.hostId!=='local')||!['chat','terminal'].includes(row.kind)||!row.orcaSessionId)continue;
@@ -66,13 +77,15 @@ class OrcaSessionList {
         this.fullReports.set(id,{version,body,retryAt});
       }));
     return [...byId].map(([id,a])=>{
+      const worktree=worktreesById.get(worktreeId(a.worktreeId));
       const bot=botsBySession.get(id)||null;
       const state=bot?.paused?'paused':a.state||'unknown';
       const cached=this.fullReports.get(id);
       const body=(cached?.version===JSON.stringify([a.updatedAt,a.lastAssistantMessage])?cached.body:a.lastAssistantMessage)||'';
       const action=state==='working'?null:classifySessionReport(body,{blocked:state==='blocked',failed:state==='failed'});
       if(action?.type==='result')action.resultKey=createHash('sha256').update(JSON.stringify([a.updatedAt,a.lastAssistantMessage])).digest('hex');
-      return {id,title:a.title||id,workspace:a.workspace||'',worktreeId:a.worktreeId||'',repo:a.repo||'',
+      return {id,title:a.title||id,workspace:worktree?.displayName||a.workspace||'',worktreeId:a.worktreeId||'',repo:a.repo||'',
+        worktreeKey:worktree?.identity?.key||'',worktreePath:worktree?.path||'',
         state,bot,updatedAt:a.updatedAt||0,action,report:redact(body).slice(0,700),artifact:'',
         todos:links.filter(link=>link.sessionId===id).map(({sessionId,linkedTitle,...todo})=>todo)};
     }).sort((a,b)=>b.updatedAt-a.updatedAt||a.id.localeCompare(b.id));

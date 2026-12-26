@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import ChatMarkdown from './ChatMarkdown.jsx';
-import {stateLabels,runtimeState,groupStates} from './orca-overview-model.cjs';
+import {stateLabels,runtimeState,groupStates,groupByWorktree} from './orca-overview-model.cjs';
 
 const api=window.michi;
 const actions={answer:'回答待ち',approval:'承認待ち',review:'レビュー待ち',unblock:'対応が必要'};
@@ -12,19 +12,6 @@ const date=new Intl.DateTimeFormat('ja-JP',{month:'numeric',day:'numeric',hour:'
 function loadReadResults(){
   try {return new Map(JSON.parse(localStorage.getItem(resultHistoryKey))??[]);}
   catch {return new Map();}
-}
-
-function groupByWorktree(sessions) {
-  // The API orders sessions by most recent update, so each group's first session also ranks its group.
-  const groups=new Map();
-  for(const session of sessions){
-    const key=session.worktreeId || '';
-    if(!groups.has(key)){
-      groups.set(key,{key,name:key&&session.workspace||'ワークツリー不明',repo:session.repo,sessions:[]});
-    }
-    groups.get(key).sessions.push(session);
-  }
-  return [...groups.values()];
 }
 
 function StatusBadge({state,count}) {
@@ -103,11 +90,12 @@ function WorktreeGroup({group,open,onToggle,Icon,renderSession}) {
   const statuses=groupStates(group.sessions);
   const bot=group.sessions[0]?.bot;
   const groupBot=bot&&group.sessions.every(session=>session.bot?.id===bot.id)?bot:null;
-  return <details className="orca-overview-worktree" open={open}>
+  return <details className="orca-overview-worktree" data-worktree-key={group.key} open={open}>
     <summary onClick={event=>{event.preventDefault();onToggle(group.key);}}>
       <IdentityIcon bot={groupBot} group Icon={Icon}/>
       <span className="orca-overview-worktree-name"><strong>{group.name}</strong>
         {group.repo&&group.repo!==group.name&&<small>{group.repo}</small>}
+        {group.disambiguation&&group.disambiguation!==group.repo&&<small className="orca-overview-worktree-path">{group.disambiguation}</small>}
       </span>
       <span className="orca-overview-worktree-counts">
         {confirmations>0&&<span className="orca-overview-state attention">要対応 {confirmations}件</span>}

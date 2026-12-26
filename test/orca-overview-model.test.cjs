@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {groupStates}=require('../src/orca-overview-model.cjs');
+const {groupStates,groupByWorktree}=require('../src/orca-overview-model.cjs');
 
 test('collapsed groups show every runtime state with counts, merging done and idle without hiding attention',()=>{
   const statuses=groupStates(['done','idle','working','waiting','blocked','failed','paused','unexpected'].map(state=>({state})));
@@ -15,4 +15,32 @@ test('collapsed groups show every runtime state with counts, merging done and id
     {state:'unknown',label:'状態不明',count:1}
   ]);
   assert.deepEqual(groupStates([]),[]);
+});
+
+test('worktree view groups sessions by official identity, not their names or selector form',()=>{
+  const rows=groupByWorktree([
+    {id:'a',worktreeKey:'wt-one',worktreeId:'repo::/one',workspace:'main',worktreePath:'/one',state:'working'},
+    {id:'b',worktreeKey:'wt-one',worktreeId:'id:repo::/one',workspace:'Renamed session workspace',state:'done'},
+    {id:'c',worktreeKey:'wt-two',worktreeId:'repo::/two',workspace:'main',worktreePath:'/two',state:'blocked'}
+  ]);
+  assert.equal(rows.length,2);
+  assert.deepEqual(rows[0].sessions.map(session=>session.id),['a','b']);
+  assert.deepEqual(rows[1].sessions.map(session=>session.id),['c']);
+  assert.equal(rows[0].disambiguation,'/one');
+  assert.equal(rows[1].disambiguation,'/two');
+  assert.deepEqual(groupStates(rows[0].sessions).map(status=>[status.state,status.count]),[['working',1],['idle',1]]);
+});
+
+test('fallback groups equal IDs, preserves same-name distinct IDs, and never combines unknown worktrees',()=>{
+  const rows=groupByWorktree([
+    {id:'a',worktreeId:'repo::/one',workspace:'main'},
+    {id:'b',worktreeId:'id:repo::/one',workspace:'main'},
+    {id:'c',worktreeId:'other::/one',workspace:'main'},
+    {id:'d',workspace:'Unknown'},
+    {id:'e',workspace:'Unknown'}
+  ]);
+  assert.equal(rows.length,4);
+  assert.deepEqual(rows[0].sessions.map(session=>session.id),['a','b']);
+  assert.notEqual(rows[0].key,rows[1].key);
+  assert.notEqual(rows[2].key,rows[3].key);
 });

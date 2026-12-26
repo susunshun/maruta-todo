@@ -22,7 +22,7 @@ test('session overview deduplicates local agents, retains task links, and never 
   });
   const [rows,same]=await Promise.all([service.read(),service.read()]);
   assert.equal(rows,same);
-  assert.equal(calls.length,2);
+  assert.equal(calls.length,3);
   assert.deepEqual(rows.map(row=>row.id),['one','two','sleeping']);
   assert.equal(rows[0].title,'Latest');
   assert.equal(rows[0].action,null);
@@ -100,4 +100,25 @@ test('bot membership uses chat IDs, paused state overrides runtime, and temporar
   rows=await service.read();
   assert.equal(rows.find(row=>row.id==='actual').bot.name,'Bot');
   assert.equal(rows.find(row=>row.id==='actual').state,'working');
+});
+
+test('official worktree metadata resolves selector forms and keeps equal names distinct',async()=>{
+  const service=new OrcaSessionList({all:()=>[]},async args=>{
+    if(args[0]==='bot')return {bots:[]};
+    if(args[0]==='worktree')return {worktrees:[
+      {id:'repo::/work/one',identity:{key:'wt2:local:one'},displayName:'main',path:'/work/one'},
+      {id:'repo::/work/two',identity:{key:'wt2:local:two'},displayName:'main',path:'/work/two'}
+    ]};
+    return {agents:[
+      {kind:'chat',orcaSessionId:'a',worktreeId:'repo::/work/one',workspace:'Old name'},
+      {kind:'terminal',orcaSessionId:'b',worktreeId:'id:repo::/work/one',workspace:'Different old name'},
+      {kind:'chat',orcaSessionId:'c',worktreeId:'repo::/work/two',workspace:'main'}
+    ]};
+  });
+  const rows=await service.read();
+  assert.equal(rows[0].worktreeKey,rows[1].worktreeKey);
+  assert.notEqual(rows[0].worktreeKey,rows[2].worktreeKey);
+  assert(rows.every(row=>row.workspace==='main'));
+  assert.equal(rows[0].worktreePath,'/work/one');
+  assert.equal(rows[2].worktreePath,'/work/two');
 });

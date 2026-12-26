@@ -11,11 +11,16 @@ let opened=0;
 orca.query=async args=>{
   if(args[0]==='bot'&&args[1]==='list')return {bots:[{id:'bot-id',name:'丸太くん',paused:true}]};
   if(args[0]==='bot'&&args[1]==='chats')return {chats:[{id:'bot-chat',closed:false}]};
+  if(args[0]==='worktree')return {worktrees:[
+    {id:'repo::work',identity:{key:'wt-work'},displayName:'Work',path:'/repo/Work'},
+    {id:'repo::other-work',identity:{key:'wt-other-work'},displayName:'Work',path:'/repo/Other-Work'}
+  ]};
   assert.deepEqual(args,['agent','list']);
   return {agents:[
+    {kind:'chat',orcaSessionId:'separate',title:'別ワークツリーのセッション',workspace:'Work',worktreeId:'repo::other-work',state:'done',updatedAt:0.5},
     {kind:'chat',orcaSessionId:'bot-chat',title:'Botチャット',workspace:'丸太くん',worktreeId:'folder:bot',state:'working',updatedAt:4},
     {kind:'chat',orcaSessionId:'working',title:'作業しているセッション',workspace:'Work',worktreeId:'repo::work',state:'working',updatedAt:3},
-    {kind:'chat',orcaSessionId:'result',title:'結果のセッション',workspace:'Work',worktreeId:'repo::work',state:'done',updatedAt:2,lastAssistantMessage:'結果：成果物を保存しました。'},
+    {kind:'chat',orcaSessionId:'result',title:'結果のセッション',workspace:'旧Work',worktreeId:'id:repo::work',state:'done',updatedAt:2,lastAssistantMessage:'結果：成果物を保存しました。'},
     {kind:'terminal',orcaSessionId:'question',title:'質問のセッション',workspace:'Other',worktreeId:'repo::other',state:'waiting',updatedAt:1,lastAssistantMessage:'確認相手は誰ですか？'}
   ]};
 };
@@ -41,13 +46,17 @@ app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',
       await wait(()=>document.querySelector('[data-task-id="'+task.id+'"]'));
       document.querySelector('[aria-keyshortcuts="Meta+2"]').click();
       const panel=await wait(()=>document.querySelector('.orca-overview-session-panel'));
-      await wait(()=>panel.querySelectorAll('.orca-overview-session').length===4);
-      if(panel.querySelectorAll('.orca-overview-worktree').length!==3)throw Error('Worktree groups missing');
+      await wait(()=>panel.querySelectorAll('.orca-overview-session').length===5);
+      if(panel.querySelectorAll('.orca-overview-worktree').length!==4)throw Error('Worktree groups missing');
       const group=title=>[...panel.querySelectorAll('.orca-overview-worktree')].find(row=>row.querySelector('summary strong').textContent===title);
       const botGroup=group('丸太くん'),workGroup=group('Work'),otherGroup=group('Other');
       if(!botGroup.querySelector(':scope > summary [aria-label=Bot]')||!botGroup.querySelector(':scope > summary [data-state=paused]'))throw Error('Bot identity or paused status missing');
       if(!workGroup.querySelector(':scope > summary [aria-label=ワークツリー]')||!workGroup.querySelector(':scope > summary [data-state=working]')||!workGroup.querySelector(':scope > summary [data-state=idle]'))throw Error('Mixed group statuses missing');
       if(!otherGroup.querySelector(':scope > summary [data-state=waiting]')?.textContent.includes('入力待ち 1件'))throw Error('Collapsed group status missing');
+      const sameNameGroups=[...panel.querySelectorAll('.orca-overview-worktree')].filter(row=>row.querySelector('summary strong').textContent==='Work');
+      if(sameNameGroups.length!==2)throw Error('Same-name worktrees were merged');
+      if(workGroup.querySelectorAll('.orca-overview-session').length!==2||!workGroup.textContent.includes('結果のセッション')||workGroup.textContent.includes('別ワークツリーのセッション'))throw Error('Worktree membership incorrect');
+      if(!sameNameGroups.some(row=>row.querySelector('.orca-overview-worktree-path')?.textContent==='/repo/Work')||!sameNameGroups.some(row=>row.querySelector('.orca-overview-worktree-path')?.textContent==='/repo/Other-Work'))throw Error('Same-name paths missing');
       if(panel.querySelector('textarea')||document.querySelector('.secretary'))throw Error('Consultation remains');
       button(panel,'セッション別').click();
       await wait(()=>!panel.querySelector('.orca-overview-worktree'));
@@ -76,9 +85,12 @@ app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',
       await wait(()=>document.querySelector('[aria-label="JSONで書き出す"]'));
       if(!await window.michi.export('inbox'))throw Error('Share export failed');
       document.querySelector('[aria-keyshortcuts="Meta+2"]').click();
-      await wait(()=>document.querySelectorAll('.orca-overview-session').length===4);
+      await wait(()=>document.querySelectorAll('.orca-overview-session').length===5);
       button(document.querySelector('.orca-overview-session-panel'),'ワークツリー別').click();
-      await wait(()=>document.querySelectorAll('.orca-overview-worktree').length===3);
+      await wait(()=>document.querySelectorAll('.orca-overview-worktree').length===4);
+      const work=[...document.querySelectorAll('.orca-overview-worktree')].find(row=>row.dataset.worktreeKey==='wt-work');
+      if(!work.open)work.querySelector('summary').click();
+      await wait(()=>work.open&&work.querySelectorAll('.orca-overview-session').length===2);
     })()`);
     assert.equal(opened,1);
     const shared=JSON.parse(fs.readFileSync(path.join(dir,'shared.json'),'utf8'));
