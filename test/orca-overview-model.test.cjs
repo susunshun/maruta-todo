@@ -44,3 +44,18 @@ test('fallback groups equal IDs, preserves same-name distinct IDs, and never com
   assert.notEqual(rows[0].key,rows[1].key);
   assert.notEqual(rows[2].key,rows[3].key);
 });
+
+test('project name is prominent while worktree identity and same-name project paths stay separate',()=>{
+  const rows=groupByWorktree([
+    {id:'a',worktreeId:'repo::/one/main',workspace:'main',orcaProjectId:'p-one',orcaProjectName:'Project'},
+    {id:'b',worktreeId:'repo::/one/feature',workspace:'feature',orcaProjectId:'p-one',orcaProjectName:'Project'},
+    {id:'c',worktreeId:'other::/two/main',workspace:'main',orcaProjectId:'p-two',orcaProjectName:'Project'}
+  ]);
+  assert.equal(rows.length,3);
+  assert(rows.every(row=>row.projectName==='Project'));
+  assert.equal(rows[0].name,'main');
+  assert.equal(rows[1].name,'feature');
+  assert.notEqual(rows[0].projectId,rows[2].projectId);
+  assert.equal(rows[0].disambiguation,'/one/main');
+  assert.equal(rows[2].disambiguation,'/two/main');
+});

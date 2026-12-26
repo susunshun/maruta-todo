@@ -85,16 +85,16 @@ function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,I
   </details>;
 }
 
-function WorktreeGroup({group,open,onToggle,Icon,renderSession}) {
+function WorktreeGroup({group,Icon,renderSession}) {
   const confirmations=group.sessions.filter(session=>actions[session.action?.type]).length;
   const statuses=groupStates(group.sessions);
   const bot=group.sessions[0]?.bot;
   const groupBot=bot&&group.sessions.every(session=>session.bot?.id===bot.id)?bot:null;
-  return <details className="orca-overview-worktree" data-worktree-key={group.key} open={open}>
-    <summary onClick={event=>{event.preventDefault();onToggle(group.key);}}>
+  return <section className="orca-overview-worktree" data-worktree-key={group.key} aria-label={group.projectName+' / '+group.name}>
+    <header className="orca-overview-worktree-header">
       <IdentityIcon bot={groupBot} group Icon={Icon}/>
-      <span className="orca-overview-worktree-name"><strong>{group.name}</strong>
-        {group.repo&&group.repo!==group.name&&<small>{group.repo}</small>}
+      <span className="orca-overview-worktree-name"><strong>{group.projectName}</strong>
+        <small className="orca-overview-worktree-label">ワークツリー: {group.name}</small>
         {group.disambiguation&&group.disambiguation!==group.repo&&<small className="orca-overview-worktree-path">{group.disambiguation}</small>}
       </span>
       <span className="orca-overview-worktree-counts">
@@ -102,17 +102,16 @@ function WorktreeGroup({group,open,onToggle,Icon,renderSession}) {
         {statuses.map(status=><StatusBadge key={status.state} state={status.state} count={status.count}/>)}
         <small>{group.sessions.length}件</small>
       </span>
-    </summary>
+    </header>
     <div className="orca-overview-worktree-sessions">
       {group.sessions.map(renderSession)}
     </div>
-  </details>;
+  </section>;
 }
 
 export default function OrcaOverview(props) {
   const [sessions,setSessions]=useState([]),[status,setStatus]=useState('loading');
   const [revision,refresh]=useState(0);
-  const [expanded,setExpanded]=useState(null);
   const [readResults,setReadResults]=useState(loadReadResults);
   const [showSessions,setShowSessions]=useState(()=>{
     try{return localStorage.getItem(sessionViewKey)==='sessions';}catch{return false;}
@@ -132,13 +131,6 @@ export default function OrcaOverview(props) {
       next.delete(id);
       next.set(id,key);
       if(next.size>500)next.delete(next.keys().next().value);
-      return next;
-    });
-  }
-  function toggleGroup(key){
-    setExpanded(previous=>{
-      const next=new Set(previous??[groups[0]?.key]);
-      if(next.has(key))next.delete(key);else next.add(key);
       return next;
     });
   }
@@ -174,8 +166,8 @@ export default function OrcaOverview(props) {
             <button type="button" aria-pressed={!showSessions} onClick={()=>changeSessionView(false)}>ワークツリー別</button>
             <button type="button" aria-pressed={showSessions} onClick={()=>changeSessionView(true)}>セッション別</button>
           </div>
-          {showSessions?sessions.map(renderSession):groups.map((group,index)=><WorktreeGroup key={group.key} group={group}
-            open={expanded?.has(group.key)??index===0} onToggle={toggleGroup} Icon={props.Icon} renderSession={renderSession}/>)}
+          {showSessions?sessions.map(renderSession):groups.map(group=><WorktreeGroup key={group.key} group={group}
+            Icon={props.Icon} renderSession={renderSession}/>)}
           {status==='loading'&&<p className="muted" role="status">セッションを確認中…</p>}
           {status==='ready'&&!sessions.length&&<p className="muted">表示できるOrcaセッションはありません。</p>}
           {status!=='ready'&&status!=='loading'&&<p className="orca-overview-error" role="alert">{status}</p>}

@@ -22,7 +22,7 @@ test('session overview deduplicates local agents, retains task links, and never 
   });
   const [rows,same]=await Promise.all([service.read(),service.read()]);
   assert.equal(rows,same);
-  assert.equal(calls.length,3);
+  assert.equal(calls.length,4);
   assert.deepEqual(rows.map(row=>row.id),['one','two','sleeping']);
   assert.equal(rows[0].title,'Latest');
   assert.equal(rows[0].action,null);
@@ -121,4 +121,26 @@ test('official worktree metadata resolves selector forms and keeps equal names d
   assert(rows.every(row=>row.workspace==='main'));
   assert.equal(rows[0].worktreePath,'/work/one');
   assert.equal(rows[2].worktreePath,'/work/two');
+});
+
+test('project display names come from durable project identity, including same-name different projects',async()=>{
+  const service=new OrcaSessionList({all:()=>[]},async args=>{
+    if(args[0]==='bot')return {bots:[]};
+    if(args[0]==='project')return {projects:[
+      {id:'project-a',displayName:'My project',sourceRepoIds:['repo-a']},
+      {id:'project-b',displayName:'My project',sourceRepoIds:['repo-b']}
+    ]};
+    if(args[0]==='worktree')return {worktrees:[
+      {id:'repo-a::/one',projectId:'project-a',displayName:'main'},
+      {id:'repo-b::/two',repoId:'repo-b',displayName:'main'}
+    ]};
+    return {agents:[
+      {kind:'chat',orcaSessionId:'a',worktreeId:'repo-a::/one',repo:'Old name'},
+      {kind:'chat',orcaSessionId:'b',worktreeId:'repo-b::/two',repo:'Old name'}
+    ]};
+  });
+  const rows=await service.read();
+  assert(rows.every(row=>row.orcaProjectName==='My project'));
+  assert.equal(rows[0].orcaProjectId,'project-a');
+  assert.equal(rows[1].orcaProjectId,'project-b');
 });

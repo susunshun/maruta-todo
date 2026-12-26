@@ -6,7 +6,7 @@ const {redact}=require('./redact.cjs');
 const worktreeId=value=>typeof value==='string'?value.replace(/^id:/,'').normalize('NFC'):'';
 
 class OrcaSessionList {
-  constructor(store,request=query){this.store=store;this.request=request;this.fullReports=new Map();this.botsBySession=new Map();this.worktreesById=new Map();}
+  constructor(store,request=query){this.store=store;this.request=request;this.fullReports=new Map();this.botsBySession=new Map();this.worktreesById=new Map();this.projectsById=new Map();}
   read(){
     if(!this.pending)this.pending=this.collect().finally(()=>{this.pending=null;});
     return this.pending;
@@ -18,6 +18,18 @@ class OrcaSessionList {
     this.worktreesById=new Map(worktrees.filter(row=>!row.hostId||row.hostId==='local')
       .map(row=>[worktreeId(row.id),row]));
     return this.worktreesById;
+  }
+  async identifyProjects(){
+    let projects;
+    try{({projects}=await this.request(['project','list']));}catch{return this.projectsById;}
+    if(!Array.isArray(projects))return this.projectsById;
+    const next=new Map();
+    for(const project of projects){
+      next.set(project.id,project);
+      for(const repo of project.sourceRepoIds||[])next.set('source:'+repo,project);
+    }
+    this.projectsById=next;
+    return next;
   }
   async identifyBots(){
     // Agent/workspace names are editable, so only the official bot chat membership identifies a bot.
@@ -43,8 +55,8 @@ class OrcaSessionList {
     return next;
   }
   async collect(){
-    const [{agents},botsBySession,worktreesById]=await Promise.all([
-      this.request(['agent','list']),this.identifyBots(),this.identifyWorktrees()
+    const [{agents},botsBySession,worktreesById,projectsById]=await Promise.all([
+      this.request(['agent','list']),this.identifyBots(),this.identifyWorktrees(),this.identifyProjects()
     ]);
     const byId=new Map();
     for(const row of agents){
@@ -78,6 +90,8 @@ class OrcaSessionList {
       }));
     return [...byId].map(([id,a])=>{
       const worktree=worktreesById.get(worktreeId(a.worktreeId));
+      const repoId=worktree?.repoId||worktreeId(a.worktreeId).split('::')[0];
+      const project=projectsById.get(worktree?.projectId)||projectsById.get('source:'+repoId);
       const bot=botsBySession.get(id)||null;
       const state=bot?.paused?'paused':a.state||'unknown';
       const cached=this.fullReports.get(id);
@@ -86,6 +100,7 @@ class OrcaSessionList {
       if(action?.type==='result')action.resultKey=createHash('sha256').update(JSON.stringify([a.updatedAt,a.lastAssistantMessage])).digest('hex');
       return {id,title:a.title||id,workspace:worktree?.displayName||a.workspace||'',worktreeId:a.worktreeId||'',repo:a.repo||'',
         worktreeKey:worktree?.identity?.key||'',worktreePath:worktree?.path||'',
+        orcaProjectId:project?.id||worktree?.projectId||'',orcaProjectName:project?.displayName||a.repo||bot?.name||'',
         state,bot,updatedAt:a.updatedAt||0,action,report:redact(body).slice(0,700),artifact:'',
         todos:links.filter(link=>link.sessionId===id).map(({sessionId,linkedTitle,...todo})=>todo)};
     }).sort((a,b)=>b.updatedAt-a.updatedAt||a.id.localeCompare(b.id));

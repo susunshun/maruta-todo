@@ -16,13 +16,15 @@ function groupByWorktree(sessions){
     // Official identity is stable across aliases; never use editable display names as identity.
     const key=session.worktreeKey||(id?'worktree:'+id:'session:'+session.id);
     if(!groups.has(key))groups.set(key,{key,name:session.workspace||'ワークツリー不明',repo:session.repo,
+      projectName:session.orcaProjectName||session.repo||session.bot?.name||'プロジェクト不明',projectId:session.orcaProjectId||'',
       path:session.worktreePath||(id?.includes('::')?id.slice(id.indexOf('::')+2):''),sessions:[]});
     groups.get(key).sessions.push(session);
   }
   const rows=[...groups.values()];
   const names=new Map();
-  for(const row of rows)names.set(row.name,(names.get(row.name)||0)+1);
-  for(const row of rows)row.disambiguation=names.get(row.name)>1?(row.path||row.repo||'所属を確認できません'):'';
+  const label=row=>JSON.stringify([row.projectName,row.name]);
+  for(const row of rows)names.set(label(row),(names.get(label(row))||0)+1);
+  for(const row of rows)row.disambiguation=names.get(label(row))>1?(row.path||row.repo||'所属を確認できません'):'';
   return rows;
 }
 module.exports={stateLabels,runtimeState,groupStates,groupByWorktree};
