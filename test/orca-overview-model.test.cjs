@@ -3,15 +3,16 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {groupStates,groupByWorktree}=require('../src/orca-overview-model.cjs');
 
-test('collapsed groups show every runtime state with counts, merging done and idle without hiding attention',()=>{
+test('collapsed groups show every runtime state with counts, keeping completed separate from idle and unread state',()=>{
   const statuses=groupStates(['done','idle','working','waiting','blocked','failed','paused','unexpected'].map(state=>({state})));
   assert.deepEqual(statuses,[
     {state:'failed',label:'失敗',count:1},
     {state:'blocked',label:'ブロック中',count:1},
     {state:'waiting',label:'入力待ち',count:1},
     {state:'working',label:'作業中',count:1},
+    {state:'done',label:'完了',count:1},
     {state:'paused',label:'一時停止',count:1},
-    {state:'idle',label:'待機中',count:2},
+    {state:'idle',label:'待機中',count:1},
     {state:'unknown',label:'状態不明',count:1}
   ]);
   assert.deepEqual(groupStates([]),[]);
@@ -28,7 +29,7 @@ test('worktree view groups sessions by official identity, not their names or sel
   assert.deepEqual(rows[1].sessions.map(session=>session.id),['c']);
   assert.equal(rows[0].disambiguation,'/one');
   assert.equal(rows[1].disambiguation,'/two');
-  assert.deepEqual(groupStates(rows[0].sessions).map(status=>[status.state,status.count]),[['working',1],['idle',1]]);
+  assert.deepEqual(groupStates(rows[0].sessions).map(status=>[status.state,status.count]),[['working',1],['done',1]]);
 });
 
 test('fallback groups equal IDs, preserves same-name distinct IDs, and never combines unknown worktrees',()=>{
@@ -67,4 +68,12 @@ test('Bot project fallback is explicit while ordinary unknown and delegated real
     {id:'worker',worktreeId:'repo::/work',orcaProjectName:'Maruta TODO',bot:{name:'丸太くん'}}
   ]);
   assert.deepEqual(groups.map(g=>g.projectName),['Bot','プロジェクト不明','Maruta TODO']);
+});
+
+test('read acknowledgements do not change working/completed categories',()=>{
+  const rows=[{state:'working',reply:{unread:false}},{state:'done',reply:{unread:true}},{state:'done',reply:{unread:false}}];
+  const before=groupStates(rows);
+  for(const row of rows)row.reply.unread=!row.reply.unread;
+  assert.deepEqual(groupStates(rows),before);
+  assert.deepEqual(before,[{state:'working',label:'作業中',count:1},{state:'done',label:'完了',count:2}]);
 });

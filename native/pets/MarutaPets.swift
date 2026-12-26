@@ -216,30 +216,34 @@ final class Companion: NSObject, NSApplicationDelegate {
             entries.append((field, ceil(height) + 5))
         }
         if let attention { label(attention, color: activity.color) }
-        for session in activity.sessions {
-            let names = ["working": "作業中", "done": "待機中", "idle": "待機中", "waiting": "入力待ち", "blocked": "ブロック中", "failed": "失敗", "paused": "一時停止", "unknown": "状態不明"]
-            let owner = session.isBot ? "Bot · " + session.bot : "セッション · " + (session.location?.workspace ?? "所属不明")
-            let subtitle = owner + " · " + (names[session.state] ?? "状態不明") + (session.unread ? " · 新着返信" : "")
-            let row = SessionRow()
-            row.image = NSImage(systemSymbolName: session.isBot ? "cpu" : "bubble.left", accessibilityDescription: session.isBot ? "Bot" : "セッション")
-            row.image?.size = NSSize(width: 14, height: 14)
-            row.imagePosition = .imageLeft
-            row.imageScaling = .scaleProportionallyDown
-            row.session = session
-            row.isBordered = false
-            row.alignment = .left
-            row.cell?.wraps = true
-            let text = NSMutableAttributedString(string: session.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor])
-            text.append(NSAttributedString(string: "\n" + subtitle, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
-            row.attributedTitle = text
-            row.target = self
-            row.action = #selector(openSession(_:))
-            row.toolTip = session.isBot ? "Orca で「\(session.bot) / \(session.title)」を開く"
-                : session.location?.kind == "terminal" ? "Orcaで「\(session.title)」のターミナルを開く"
-                : "Orcaで「\(session.location?.workspace ?? "")」のワークツリーを開く（対象チャットはOrcaで選択）: \(session.title)"
-            row.setAccessibilityLabel(row.toolTip)
-            let size = text.boundingRect(with: NSSize(width: width-36, height: 1000), options: [.usesLineFragmentOrigin, .usesFontLeading])
-            entries.append((row, ceil(size.height) + 10))
+        for section in PetSection.grouped(activity.sessions) {
+            let color: NSColor = section.state == "working" ? .systemTeal : section.state == "done" ? .systemPurple : .secondaryLabelColor
+            let unread = section.unreadCount > 0 ? " · 新着返信 \(section.unreadCount)件" : ""
+            label("\(section.title)  \(section.sessions.count)件" + unread, color:color)
+            for session in section.sessions {
+                let owner = session.isBot ? "Bot · " + session.bot : "セッション · " + (session.location?.workspace ?? "所属不明")
+                let subtitle = owner + " · " + (PetSection.names[session.state] ?? "状態不明") + (session.unread ? " · 新着返信" : "")
+                let row = SessionRow()
+                row.image = NSImage(systemSymbolName: session.isBot ? "cpu" : "bubble.left", accessibilityDescription: session.isBot ? "Bot" : "セッション")
+                row.image?.size = NSSize(width: 14, height: 14)
+                row.imagePosition = .imageLeft
+                row.imageScaling = .scaleProportionallyDown
+                row.session = session
+                row.isBordered = false
+                row.alignment = .left
+                row.cell?.wraps = true
+                let text = NSMutableAttributedString(string: session.title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor])
+                text.append(NSAttributedString(string: "\n" + subtitle, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]))
+                row.attributedTitle = text
+                row.target = self
+                row.action = #selector(openSession(_:))
+                row.toolTip = session.isBot ? "Orca で「\(session.bot) / \(session.title)」を開く"
+                    : session.location?.kind == "terminal" ? "Orcaで「\(session.title)」のターミナルを開く"
+                    : "Orcaで「\(session.location?.workspace ?? "")」のワークツリーを開く（対象チャットはOrcaで選択）: \(session.title)"
+                row.setAccessibilityLabel(row.toolTip)
+                let size = text.boundingRect(with: NSSize(width: width-36, height: 1000), options: [.usesLineFragmentOrigin, .usesFontLeading])
+                entries.append((row, ceil(size.height) + 10))
+            }
         }
         if !notice.isEmpty { label(notice, color: .secondaryLabelColor) }
         if entries.isEmpty { label("表示できるセッションはありません", color: .secondaryLabelColor) }

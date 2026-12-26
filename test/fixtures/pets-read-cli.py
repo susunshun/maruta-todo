@@ -2,14 +2,14 @@
 """Offline CLI fixture: never contacts Orca or sends messages."""
 import json,os,sys,time
 f=json.load(open(os.environ['MARUTA_READ_FIXTURE']))
-a=sys.argv[1:];cmd=a[:2];rows=f['sessions'];bot=next(r for r in rows if r.get('bot'));result=None
+a=sys.argv[1:];cmd=a[:2];rows=f['sessions'];bots=[r for r in rows if r.get('bot')];result=None
 if cmd==['agent','list']:
  result={'agents':[dict(kind='chat',orcaSessionId=r['id'],state=r.get('state','done'),title=r['title'],worktreeId='fixture::'+r['id'],workspace='Test',paneKey='pane:'+r['id'],updatedAt=r['time'],lastAssistantMessage=r['body']) for r in rows]}
 elif cmd==['bot','list']:result={'bots':[{'name':'Fixture Bot','paused':False}]}
 elif cmd==['bot','chats']:
  if len(a)>2 and a[2]=='open':
   if not f.get('fail'):result={'bot':'Fixture Bot','chatId':a[3],'sessionId':a[3],'focused':True}
- else:result={'chats':[{'id':bot['id'],'title':bot['title'],'lastActivityAt':bot['time'],'lastSaid':bot['body']}]}
+ else:result={'chats':[{'id':bot['id'],'title':bot['title'],'lastActivityAt':bot['time'],'lastSaid':bot['body']} for bot in bots]}
 elif cmd==['bot','work']:result={'items':[]}
 elif cmd==['agent','read']:
  id=a[2].removeprefix('orca_session_id:');r=next(r for r in rows if r['id']==id)

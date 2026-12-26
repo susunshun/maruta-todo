@@ -31,6 +31,21 @@ struct BotActivityTests {
         let together = BotSession.sorted(rows + ordinary)
         precondition(together.count == 4 && together.map(\.updatedAt) == [200,100,30,20])
         precondition(rows[0].key == "丸太くん:chat:orca_session_id:home")
+        let categories = [
+            BotSession(bot:"",id:"normal-working",title:"normal working",state:"working",revision:"",updatedAt:4,unread:false),
+            BotSession(bot:"Bot",id:"bot-working",title:"bot working",state:"working",revision:"",updatedAt:3,unread:false),
+            BotSession(bot:"",id:"normal-done",title:"normal done",state:"done",revision:"reply",updatedAt:2,unread:true),
+            BotSession(bot:"Bot",id:"bot-done",title:"bot done",state:"done",revision:"reply",updatedAt:1,unread:true),
+            BotSession(bot:"",id:"idle",title:"idle",state:"idle",revision:"",updatedAt:0,unread:false)]
+        let sections = PetSection.grouped(categories)
+        precondition(sections.map(\.title) == ["作業中","完了","待機中"])
+        precondition(sections.map { $0.sessions.count } == [2,2,1])
+        precondition(sections[1].unreadCount == 2)
+        let read = categories.map { row -> BotSession in var value=row;value.unread=false;return value }
+        precondition(PetSection.grouped(read).map { $0.sessions.map(\.id) } == sections.map { $0.sessions.map(\.id) })
+        precondition(PetSection.grouped(read)[1].unreadCount == 0)
+        precondition(PetSection.names["done"] == "完了" && PetSection.names["idle"] == "待機中")
+        print("Pets work sections: normal/Bot working and completed remain independent of unread acknowledgements")
         print("Pets mixed sessions: local chat/terminal, Bot deduplication, newest identity, order and acknowledgement passed")
         print("Pets bot activity: decoding, isolation, closed chats, state, local read acknowledgement, new replies and pause checks passed")
     }

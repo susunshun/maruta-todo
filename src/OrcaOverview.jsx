@@ -1,4 +1,4 @@
-import React,{useEffect,useState,useRef} from 'react';
+import React,{useEffect,useState,useRef,useLayoutEffect} from 'react';
 import ChatMarkdown from './ChatMarkdown.jsx';
 import {stateLabels,runtimeState,groupStates,groupByWorktree,projectName} from './orca-overview-model.cjs';
 
@@ -110,8 +110,27 @@ function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,c
 }
 
 function WorktreeTable({groups,Icon,renderSession}) {
-  return <div className="orca-table-wrap" role="region" aria-label="ワークツリー別セッション表" tabIndex="0">
-    <table className="orca-compact-table">
+  const wrap=useRef(null);
+  const [widths,setWidths]=useState({project:78,worktree:66});
+  useLayoutEffect(()=>{
+    const root=wrap.current;
+    if(!root)return;
+    function measure(){
+      const headerWidth=index=>{
+        const header=root.querySelectorAll('th')[index],range=document.createRange();
+        range.selectNodeContents(header);
+        return range.getBoundingClientRect().width;
+      };
+      const width=(selector,header)=>Math.ceil(Math.max(header,...[...root.querySelectorAll(selector)].map(node=>node.getBoundingClientRect().width))+12);
+      const project=width('.orca-table-project',headerWidth(1)),worktree=width('.orca-table-worktree',headerWidth(2));
+      setWidths(previous=>previous.project===project&&previous.worktree===worktree?previous:{project,worktree});
+    }
+    measure();
+    const observer=new ResizeObserver(measure);observer.observe(root);
+    return ()=>observer.disconnect();
+  },[groups]);
+  return <div ref={wrap} className="orca-table-wrap" role="region" aria-label="ワークツリー別セッション表" tabIndex="0">
+    <table className="orca-compact-table" style={{'--orca-project-width':widths.project+'px','--orca-worktree-width':widths.worktree+'px'}}>
       <caption className="sr-only">ワークツリーごとにまとめたOrcaセッション。セッション名から詳細と操作を開けます。</caption>
       <colgroup><col className="orca-col-update"/><col className="orca-col-project"/><col className="orca-col-worktree"/><col className="orca-col-state"/><col className="orca-col-session"/></colgroup>
       <thead><tr>{['更新','プロジェクト','ワークツリー','状態','セッション'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>

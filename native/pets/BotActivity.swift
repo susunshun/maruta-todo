@@ -129,3 +129,16 @@ struct PetWorkerReply: Decodable {
         return String(incarnation.dropFirst(11))
     }
 }
+
+struct PetSection {
+    let state, title: String
+    let sessions: [BotSession]
+    var unreadCount: Int { sessions.filter(\.unread).count }
+    static let names = ["working":"作業中", "done":"完了", "waiting":"入力待ち", "blocked":"ブロック中", "failed":"失敗", "paused":"一時停止", "idle":"待機中", "unknown":"状態不明"]
+    static func grouped(_ sessions: [BotSession]) -> [PetSection] {
+        ["working","done","waiting","blocked","failed","paused","idle","unknown"].compactMap { state in
+            let members = sessions.filter { (names[$0.state] == nil ? "unknown" : $0.state) == state }
+            return members.isEmpty ? nil : PetSection(state:state,title:names[state]!,sessions:members)
+        }
+    }
+}
