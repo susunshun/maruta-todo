@@ -135,6 +135,7 @@ final class PetView: NSView {
 
 private final class SessionRow: NSButton {
     var session: BotSession?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 final class Companion: NSObject, NSApplicationDelegate {
@@ -248,15 +249,7 @@ final class Companion: NSObject, NSApplicationDelegate {
         guard !navigating, let session = row.session else { return }
         navigating = true
         navigationMessage = nil
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["ORCA_CLI_COMMAND"] ?? "/Applications/Orca.app/Contents/Resources/bin/orca")
-        process.arguments = ["bot", "chats", "open", session.id, "--bot", session.bot, "--focus", "--environment", "local", "--json"]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        let timeout = DispatchWorkItem { if process.isRunning { process.terminate() } }
         func finish(_ success: Bool) {
-            timeout.cancel()
             navigating = false
             if success {
                 var seen = UserDefaults.standard.dictionary(forKey: "marutaBotReadReplies") as? [String: String] ?? [:]
@@ -265,16 +258,11 @@ final class Companion: NSObject, NSApplicationDelegate {
                 closeList()
                 poll()
             } else {
-                navigationMessage = "Botチャットを開けませんでした。Orca の状態を確認してください。"
+                navigationMessage = "Orcaを前面に開けませんでした。対象チャットとOrcaの状態を確認して再試行してください。"
                 updateList()
             }
         }
-        process.terminationHandler = { task in
-            let data = output.fileHandleForReading.readDataToEndOfFile()
-            let reply = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            DispatchQueue.main.async { finish(task.terminationStatus == 0 && reply?["ok"] as? Bool == true) }
-        }
-        do { try process.run(); DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: timeout) } catch { finish(false) }
+        PetsNavigation.open(session, completion: finish)
     }
 
     @objc func closeList() { list.close() }

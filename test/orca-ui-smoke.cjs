@@ -10,6 +10,8 @@ const orca=require('../electron/orca.cjs');
 let opened=0,reads=0;
 orca.query=async args=>{
   if(args[0]==='bot'&&args[1]==='list')return {bots:[{id:'bot-id',name:'丸太くん',paused:true}]};
+  if(args[0]==='bot'&&args[1]==='work')return {items:[{dispatchId:'worker-dispatch'}]};
+  if(args[0]==='orchestration')return {dispatch:{processIncarnation:'structured:working',hostScope:{hostId:'local'}},worker:{worktreeId:'repo::work'}};
   if(args[0]==='bot'&&args[1]==='chats')return {chats:[{id:'bot-chat',closed:false}]};
   if(args[0]==='project')return {projects:[{id:'project-one',displayName:'Maruta TODO',sourceRepoIds:['repo']},{id:'project-two',displayName:'Maruta TODO',sourceRepoIds:['other-repo']}]};
   if(args[0]==='worktree')return {worktrees:[
@@ -21,7 +23,7 @@ orca.query=async args=>{
   reads++;
   return {agents:[
     {kind:'chat',orcaSessionId:'separate',title:'別ワークツリーのセッション',workspace:'Work',worktreeId:'repo::other-work',state:'done',updatedAt:0.5},
-    {kind:'chat',orcaSessionId:'bot-chat',title:'Botチャット',workspace:'丸太くん',worktreeId:'folder:bot',state:'working',updatedAt:4},
+    {kind:'chat',orcaSessionId:'bot-chat',title:'Botチャット',repo:'-',workspace:'丸太くん',worktreeId:'folder:bot',state:'working',updatedAt:4},
     {kind:'chat',orcaSessionId:'working',title:'作業しているセッション',workspace:'Work',worktreeId:'repo::work',state:'working',updatedAt:3},
     {kind:'chat',orcaSessionId:'result',title:'結果のセッション',workspace:'旧Work',worktreeId:'id:repo::work',state:'done',updatedAt:2,lastAssistantMessage:'結果：成果物を保存しました。'},
     {kind:'terminal',orcaSessionId:'question',title:'質問のセッション',workspace:'Other',worktreeId:'repo::other',state:'waiting',updatedAt:1,lastAssistantMessage:'確認相手は誰ですか？'}
@@ -63,7 +65,9 @@ app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',
       if(workGroup.querySelectorAll('tr').length!==2||!workGroup.textContent.includes('結果のセッション')||workGroup.textContent.includes('別ワークツリーのセッション'))throw Error('Worktree membership incorrect');
       if(workGroup.querySelectorAll('.orca-table-project strong').length!==2||[...workGroup.querySelectorAll('.orca-table-project strong')].some(e=>e.textContent!=='Maruta TODO'))throw Error('Project is not shown on each row');
       if(!workGroup.querySelector('.orca-table-path')?.textContent.includes('/repo/Work')||!otherGroup.querySelector('.orca-table-path')?.textContent.includes('/repo/Other-Work'))throw Error('Same-name worktree paths missing');
-      if(!botGroup.querySelector('.orca-table-project [aria-label=Bot]')||!botGroup.querySelector('.orca-table-status [data-state=paused]')||!workGroup.querySelector('.orca-table-project [aria-label=ワークツリー]'))throw Error('Bot identity or runtime status missing');
+      if(!botGroup.querySelector('.orca-table-project [aria-label=Bot]')||!botGroup.querySelector('.orca-table-status [data-state=paused]')||!otherGroup.querySelector('.orca-table-project [aria-label=ワークツリー]'))throw Error('Bot identity or runtime status missing');
+      if(botGroup.querySelector('.orca-table-project strong').textContent!=='Bot'||!botGroup.querySelector('.orca-table-worktree').textContent.includes('丸太くん'))throw Error('Bot home project fallback/name missing');
+      if(!workGroup.querySelector('[data-session-id=working] .orca-table-bot-owner')?.textContent.includes('丸太くん')||workGroup.querySelector('[data-session-id=result] .orca-table-bot-owner'))throw Error('Exact worker Bot membership missing or leaked to ordinary row');
       if(!table.querySelector('.orca-table-status [data-state=working]')||!table.querySelector('.orca-table-status [data-state=waiting]'))throw Error('Status column missing');
       button(panel,'更新').click();await new Promise(r=>setTimeout(r,100));
       if(!visibleSessions())throw Error('Manual refresh hid sessions');
@@ -85,9 +89,10 @@ app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',
       const botCard=[...panel.querySelectorAll('.orca-overview-session')].find(row=>row.textContent.includes('Botチャット'));
       if(!botCard.querySelector('summary [aria-label=Bot]')||!botCard.querySelector('summary [data-state=paused]'))throw Error('Bot session identity/status missing');
       const normalCard=[...panel.querySelectorAll('.orca-overview-session')].find(row=>row.textContent.includes('作業しているセッション'));
-      if(!normalCard.querySelector('summary [aria-label=セッション]'))throw Error('Normal session icon missing');
+      if(!normalCard.querySelector('summary [aria-label=Bot]'))throw Error('Normal session icon missing');
       const result=[...panel.querySelectorAll('.orca-overview-session')].find(c=>c.textContent.includes('結果のセッション'));
       if(!result.textContent.includes('結果あり')||result.textContent.includes('新着結果')||!result.textContent.includes('main'))throw Error('Read state lost when switching views');
+      if(!result.querySelector('summary [aria-label=セッション]'))throw Error('Ordinary session misclassified as Bot');
       // Change pages and verify the display preference and result acknowledgement survive.
       document.querySelector('[aria-keyshortcuts="Meta+1"]').click();
       await wait(()=>!document.querySelector('main.orca-overview'));

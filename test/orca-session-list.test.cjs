@@ -144,3 +144,29 @@ test('project display names come from durable project identity, including same-n
   assert.equal(rows[0].orcaProjectId,'project-a');
   assert.equal(rows[1].orcaProjectId,'project-b');
 });
+
+test('Bot home and exact delegated process membership preserve real projects and reject name/workspace guesses',async()=>{
+  const service=new OrcaSessionList({all:()=>[]},async args=>{
+    if(args[0]==='bot'&&args[1]==='list')return {bots:[{id:'bot-id',name:'丸太くん',paused:true}]};
+    if(args[0]==='bot'&&args[1]==='chats')return {chats:[{id:'chat:orca_session_id:home',home:true}]};
+    if(args[0]==='bot')return {items:[{dispatchId:'dispatch'},{dispatchId:'mismatch'},{dispatchId:'remote',server:'remote'}]};
+    if(args[0]==='orchestration')return {dispatch:{processIncarnation:'structured:'+(args[3]==='dispatch'?'worker':'other'),hostScope:{hostId:'local'}},worker:{worktreeId:'repo::/work'}};
+    if(args[0]==='worktree')return {worktrees:[{id:'repo::/work',projectId:'project',displayName:'main'}]};
+    if(args[0]==='project')return {projects:[{id:'project',displayName:'Maruta TODO'}]};
+    return {agents:[
+      {kind:'chat',orcaSessionId:'home',repo:'-',workspace:'丸太くん',state:'done'},
+      {kind:'chat',orcaSessionId:'worker',worktreeId:'repo::/work',state:'working'},
+      {kind:'chat',orcaSessionId:'ordinary',title:'丸太くん',workspace:'丸太くん',repo:'-',state:'done'},
+      {kind:'chat',orcaSessionId:'other',worktreeId:'repo::/different',state:'done'}
+    ]};
+  });
+  const rows=await service.read(),row=id=>rows.find(r=>r.id===id);
+  assert.equal(row('home').bot.role,'home');
+  assert.equal(row('home').orcaProjectName,'');
+  assert.equal(row('worker').bot.name,'丸太くん');
+  assert.equal(row('worker').bot.role,'work');
+  assert.equal(row('worker').state,'working'); // pausing a Bot does not pause its active worker
+  assert.equal(row('worker').orcaProjectName,'Maruta TODO');
+  assert.equal(row('ordinary').bot,null);
+  assert.equal(row('other').bot,null);
+});

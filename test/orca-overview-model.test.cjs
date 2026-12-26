@@ -59,3 +59,12 @@ test('project name is prominent while worktree identity and same-name project pa
   assert.equal(rows[0].disambiguation,'/one/main');
   assert.equal(rows[2].disambiguation,'/two/main');
 });
+
+test('Bot project fallback is explicit while ordinary unknown and delegated real project remain distinct',()=>{
+  const groups=groupByWorktree([
+    {id:'home',worktreeId:'folder:bot',repo:'-',workspace:'丸太くん',bot:{name:'丸太くん'}},
+    {id:'normal',worktreeId:'folder:other',repo:'-',workspace:'丸太くん'},
+    {id:'worker',worktreeId:'repo::/work',orcaProjectName:'Maruta TODO',bot:{name:'丸太くん'}}
+  ]);
+  assert.deepEqual(groups.map(g=>g.projectName),['Bot','プロジェクト不明','Maruta TODO']);
+});

@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import ChatMarkdown from './ChatMarkdown.jsx';
-import {stateLabels,runtimeState,groupStates,groupByWorktree} from './orca-overview-model.cjs';
+import {stateLabels,runtimeState,groupStates,groupByWorktree,projectName} from './orca-overview-model.cjs';
 
 const api=window.michi;
 const actions={answer:'回答待ち',approval:'承認待ち',review:'レビュー待ち',unblock:'対応が必要'};
@@ -106,9 +106,10 @@ function WorktreeTable({groups,Icon,renderSession,readResults}) {
       {groups.map(group=><tbody key={group.key} className="orca-table-group" data-worktree-key={group.key} aria-label={group.projectName+' / '+group.name}>
         {group.sessions.map((session,index)=><tr key={session.id} className={'orca-table-row'+(index===0?' group-start':'')} data-session-id={session.id}>
           <td className={index?'orca-table-repeat-project':''} title={groupStates(group.sessions).map(status=>status.label+' '+status.count+'件').join(' / ')}>
-            <span className="orca-table-project"><IdentityIcon bot={session.bot} group Icon={Icon}/><strong>{group.projectName}</strong></span>
+            <span className="orca-table-project"><IdentityIcon bot={session.bot} group Icon={Icon}/><strong>{projectName(session)}</strong></span>
           </td>
-          <td><span className="orca-table-worktree">{session.bot?<IdentityIcon bot={session.bot} Icon={Icon}/>:<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 6v12m0-6h6a6 6 0 0 0 6-6"/><circle cx="6" cy="4" r="2"/><circle cx="6" cy="20" r="2"/><circle cx="18" cy="4" r="2"/></svg>}<span>{session.bot?'Bot · ':''}{group.name}</span></span>
+          <td><span className="orca-table-worktree">{session.bot&&group.name===session.bot.name?<IdentityIcon bot={session.bot} Icon={Icon}/>:<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 6v12m0-6h6a6 6 0 0 0 6-6"/><circle cx="6" cy="4" r="2"/><circle cx="6" cy="20" r="2"/><circle cx="18" cy="4" r="2"/></svg>}<span>{group.name}</span></span>
+            {session.bot&&group.name!==session.bot.name&&<small className="orca-table-worktree orca-table-bot-owner"><IdentityIcon bot={session.bot} Icon={Icon}/><span>{session.bot.name}</span></small>}
             {group.disambiguation&&<small className="orca-table-path" title={group.disambiguation}>{group.disambiguation}</small>}
           </td>
           <td>{renderSession(session,true)}</td>

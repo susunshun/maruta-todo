@@ -9,6 +9,7 @@ function groupStates(sessions){
   }
   return Object.keys(stateLabels).filter(state=>counts.has(state)).map(state=>({state,label:stateLabels[state],count:counts.get(state)}));
 }
+function projectName(session){return session.orcaProjectName||(session.repo&&!['-','—'].includes(session.repo)?session.repo:'')||(session.bot?'Bot':'プロジェクト不明');}
 function groupByWorktree(sessions){
   const groups=new Map();
   for(const session of sessions){
@@ -16,7 +17,7 @@ function groupByWorktree(sessions){
     // Official identity is stable across aliases; never use editable display names as identity.
     const key=session.worktreeKey||(id?'worktree:'+id:'session:'+session.id);
     if(!groups.has(key))groups.set(key,{key,name:session.workspace||'ワークツリー不明',repo:session.repo,
-      projectName:session.orcaProjectName||session.repo||session.bot?.name||'プロジェクト不明',projectId:session.orcaProjectId||'',
+      projectName:projectName(session),projectId:session.orcaProjectId||'',
       path:session.worktreePath||(id?.includes('::')?id.slice(id.indexOf('::')+2):''),sessions:[]});
     groups.get(key).sessions.push(session);
   }
@@ -27,4 +28,4 @@ function groupByWorktree(sessions){
   for(const row of rows)row.disambiguation=names.get(label(row))>1?(row.path||row.repo||'所属を確認できません'):'';
   return rows;
 }
-module.exports={stateLabels,runtimeState,groupStates,groupByWorktree};
+module.exports={stateLabels,runtimeState,groupStates,groupByWorktree,projectName};

@@ -3,6 +3,7 @@ const {createHash}=require('node:crypto');
 const {query}=require('./orca.cjs');
 const {classifySessionReport}=require('./orca-attention.cjs');
 const {redact}=require('./redact.cjs');
+const displayName=value=>typeof value==='string'&&!['-','—'].includes(value.trim())?value.trim():'';
 const worktreeId=value=>typeof value==='string'?value.replace(/^id:/,'').normalize('NFC'):'';
 
 class OrcaSessionList {
@@ -32,7 +33,7 @@ class OrcaSessionList {
     return next;
   }
   async identifyBots(){
-    // Agent/workspace names are editable, so only the official bot chat membership identifies a bot.
+    // Names are editable: use official chat membership and exact Dispatch process/workspace identities.
     let bots;
     try{({bots}=await this.request(['bot','list']));}catch{return this.botsBySession;}
     if(!Array.isArray(bots))return this.botsBySession;
@@ -44,11 +45,27 @@ class OrcaSessionList {
         for(const chat of chats){
           if(chat.closed)continue;
           const id=chat.id.replace(/^chat:/,'').replace(/^orca_session_id:/,'');
-          next.set(id,identity);
+          next.set(id,{...identity,role:chat.home?'home':'chat'});
         }
       }catch{
         // A temporarily unavailable bot must not lose its identity on every refresh.
-        for(const [id,known] of previous)if(known.id===bot.id)next.set(id,identity);
+        for(const [id,known] of previous)if(known.id===bot.id&&known.role!=='work')next.set(id,{...known,...identity});
+      }
+      try{
+        const {items}=await this.request(['bot','work','list','--bot',bot.name]);
+        await Promise.all((items||[]).filter(item=>item.dispatchId&&(!item.server||item.server==='local')).map(async item=>{
+          try{
+            const detail=await this.request(['orchestration','worker-show','--dispatch',item.dispatchId,'--full']);
+            const incarnation=detail.dispatch?.processIncarnation;
+            const workspace=detail.worker?.worktreeId;
+            if(typeof incarnation!=='string'||!incarnation.startsWith('structured:')||!workspace||
+                detail.dispatch?.hostScope?.hostId!=='local')return;
+            const id=incarnation.slice('structured:'.length);
+            if(id&&!next.has(id))next.set(id,{...identity,role:'work',dispatchId:item.dispatchId,worktreeId:workspace});
+          }catch{}
+        }));
+      }catch{
+        for(const [id,known] of previous)if(known.id===bot.id&&known.role==='work'&&!next.has(id))next.set(id,{...known,...identity});
       }
     }));
     this.botsBySession=next;
@@ -92,15 +109,16 @@ class OrcaSessionList {
       const worktree=worktreesById.get(worktreeId(a.worktreeId));
       const repoId=worktree?.repoId||worktreeId(a.worktreeId).split('::')[0];
       const project=projectsById.get(worktree?.projectId)||projectsById.get('source:'+repoId);
-      const bot=botsBySession.get(id)||null;
-      const state=bot?.paused?'paused':a.state||'unknown';
+      const membership=botsBySession.get(id);
+      const bot=membership&&(!membership.worktreeId||worktreeId(membership.worktreeId)===worktreeId(a.worktreeId))?membership:null;
+      const state=bot?.paused&&bot.role!=='work'?'paused':a.state||'unknown';
       const cached=this.fullReports.get(id);
       const body=(cached?.version===JSON.stringify([a.updatedAt,a.lastAssistantMessage])?cached.body:a.lastAssistantMessage)||'';
       const action=state==='working'?null:classifySessionReport(body,{blocked:state==='blocked',failed:state==='failed'});
       if(action?.type==='result')action.resultKey=createHash('sha256').update(JSON.stringify([a.updatedAt,a.lastAssistantMessage])).digest('hex');
       return {id,title:a.title||id,workspace:worktree?.displayName||a.workspace||'',worktreeId:a.worktreeId||'',repo:a.repo||'',
         worktreeKey:worktree?.identity?.key||'',worktreePath:worktree?.path||'',
-        orcaProjectId:project?.id||worktree?.projectId||'',orcaProjectName:project?.displayName||a.repo||bot?.name||'',
+        orcaProjectId:project?.id||worktree?.projectId||'',orcaProjectName:displayName(project?.displayName)||displayName(a.repo)||'',
         state,bot,updatedAt:a.updatedAt||0,action,report:redact(body).slice(0,700),artifact:'',
         todos:links.filter(link=>link.sessionId===id).map(({sessionId,linkedTitle,...todo})=>todo)};
     }).sort((a,b)=>b.updatedAt-a.updatedAt||a.id.localeCompare(b.id));
