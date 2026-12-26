@@ -53,10 +53,12 @@ struct AgentList: Decodable {
 }
 
 struct BotSession: Equatable {
-    let bot, id, title, state, revision: String
+    let bot, id, title, state: String
+    var revision: String
     let updatedAt: Int64
-    let unread: Bool
+    var unread: Bool
     var location: PetLocation? = nil
+    var preview: String = ""
     var isBot: Bool { !bot.isEmpty }
     var key: String { isBot ? bot + ":" + id : "session:" + Self.sessionID(id) }
     static func ordinary(agents: [AgentList.Result.Agent], excluding botIDs: Set<String>, seen: [String: String]) -> [BotSession] {
@@ -76,7 +78,7 @@ struct BotSession: Equatable {
             return BotSession(bot: "", id: id, title: agent.title ?? "セッション", state: agent.state,
                 revision: revision, updatedAt: agent.updatedAt ?? 0,
                 unread: !revision.isEmpty && seen["session:" + id] != revision,
-                location: PetLocation(kind: agent.kind ?? "", worktreeID: agent.worktreeId ?? "", paneKey: agent.paneKey ?? "", workspace: agent.workspace ?? ""))
+                location: PetLocation(kind: agent.kind ?? "", worktreeID: agent.worktreeId ?? "", paneKey: agent.paneKey ?? "", workspace: agent.workspace ?? ""), preview: agent.lastAssistantMessage ?? "")
         }
     }
     static func sorted(_ rows: [BotSession]) -> [BotSession] {
@@ -98,7 +100,7 @@ struct BotSession: Equatable {
                 ? SHA256.hash(data: Data(reply.utf8)).map { String(format: "%02x", $0) }.joined() : ""
             return BotSession(bot: bot.name, id: chat.id, title: chat.title ?? "チャット", state: state,
                               revision: revision, updatedAt: chat.lastActivityAt ?? 0,
-                              unread: !revision.isEmpty && seen[bot.name + ":" + chat.id] != revision)
+                              unread: !revision.isEmpty && seen[bot.name + ":" + chat.id] != revision, preview: chat.lastSaid ?? "")
         }
     }
 }

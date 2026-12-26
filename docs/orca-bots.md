@@ -15,7 +15,15 @@ Petsはデスクトップの犬を維持し、Orcaのローカル通常セッシ
 
 通常5秒ごとに更新します。照会が完了するまで次の更新を重ねません。通常セッションとBotは独立して取得し、片方の取得失敗で他方を消しません。Bot照会の一時失敗時は最後に確認できた公式所属を保持し、取得できない項目を一覧に通知します。両方へ接続できない場合は接続待ちです。状態を取得できないチャットは「状態不明」、停止中Botは「一時停止」です。Bot未登録でも犬は維持します。作業中は犬が動き、入力待ち・ブロック・失敗は注意表示します。
 
-Orca CLIはBotの既読フラグを提供しません。「新着返信」のバッジはPets独自の確認状態で、Botチャットまたは通常行に明示した作業場所を開き、Orcaの前面化が確認できたときに最新返信のハッシュを確認済みとして保存します（返信本文は保存しません）。Orcaで直接開いたこととは同期しません。作業中の古い返信は新着に数えません。初回は既存の返信も新着になります。Orca内部のSQLite・profile状態・非公開RuntimeClientには依存しません。
+Orca CLIは安定した返信IDやBotの既読フラグを提供しません。PetsとTODO一覧は `agent read --limit 100` の最後のassistant返信と、それより前の最後のuser依頼から同じ返信識別子を作ります。活動時刻は識別に含めず、返信本文が同じでも直前の依頼が異なれば別の返信です。作業中の古い返信は新着にしません。履歴のID・プレビューが合わない、または履歴取得に失敗した場合は新しい既読を作らず、取得を再試行します。
+
+既読は両画面共通の `~/Library/Application Support/Maruta TODO/session-receipts-v1/<session-hash>/<reply-hash>.json` へ、返信ごとの独立ファイルとして原子的に保存します。本文は保存しません。Petsの通知から対象を開いて前面化を確認したとき、またはTODO一覧で報告を展開・「既読にする」を押したときに、その時点で表示した返信だけを確認済みにします。Orcaで直接開いたこととは同期しません。TODOの「回答待ち」等の作業上の対応ラベルは、返信を読んでも解決済みにはなりません。
+
+以前のUserDefaults `marutaBotReadReplies` とlocalStorage `maruta.secretary.readResults` は削除・初期化しません。現在の返信と旧ハッシュが厳密に一致した記録だけを共有ストアへ移し、一度使った旧ハッシュはその返信に固定します。対応が証明できない古い記録を根拠に新しい返信を既読にはしません。初回に取得する未確認の既存返信も新着になります。Orca内部のSQLite・profile状態・非公開RuntimeClientには依存しません。
+
+通常は次の5秒更新で他画面の確認状態を反映し、Petsは一覧を開く時にもファイルを再確認します。書き込み失敗・遷移失敗は未読のままエラーを表示します。古いナビゲーションや既読要求が遅れて完了しても、その古い返信のファイルしか作りません。開いたままの報告に次の返信が届いた場合は、自動では既読にせず、改めて表示を開くか「既読にする」を押します。
+
+CLIの履歴にはmessage ID・発言時刻がなく、最大100エントリーです。同じ依頼と同じ返信の完全な反復は区別できず、100件内に依頼がなければ返信本文だけで識別します。またプレビューと履歴の両方が同じ先頭を持つ古い応答の場合は判別できない範囲があります。これらを時刻から推測して既読にせず、利用できる会話内容の範囲で扱います。
 
 ## セッション一覧と秘書相談の削除
 
@@ -43,8 +51,10 @@ Botホーム／チャットは `bot list` / `bot chats` のチャットIDで判�
 
 この変更はリリース公開やマージを行いません。
 
-Petsの「通知」は犬の新着バッジとクリックで開く一覧です。OSの通知センターは使いません。クリック判定はドラッグと分離し、非アクティブ時の行の最初のクリックも受け取ります。通知行はBot名・生のチャットIDを保持し、委任作業の件数表示をクリックしたチャットのIDと取り違えません。委任作業の件数は補足表示で、作業IDへの直接リンクではありません。通常セッションも最新返信をPets独自に確認します。Botの既読キーは従来のまま、通常行は `session:<id>` に分離し、互いの確認状態を上書きしません。初回に取得する既存の通常返信も新着になります。Orca内部の過去の既読状態を読み取ったり変更したりはしません。通常ターミナルは公式focus確認、通常チャットは所属ワークツリーのactivate確認を行い、Orcaが前面になってから確認済みにします。
+Petsの「通知」は犬の新着バッジとクリックで開く一覧です。OSの通知センターは使いません。クリック判定はドラッグと分離し、非アクティブ時の行の最初のクリックも受け取ります。通知行はBot名・生のチャットIDを保持し、委任作業の件数表示をクリックしたチャットのIDと取り違えません。委任作業の件数は補足表示で、作業IDへの直接リンクではありません。通常・Botの返信は上記の共有レシートで確認し、セッションIDで独立させます。通常ターミナルは公式focus確認、通常チャットは所属ワークツリーのactivate確認を行い、Orcaが前面になってから確認済みにします。
 
-Petsの対象照合のテスト: `swiftc native/pets/BotActivity.swift native/pets/OrcaActivity.swift native/pets/PetsNavigation.swift test/pets-navigation.swift -o /tmp/maruta-pets-navigation && /tmp/maruta-pets-navigation`。
+Petsの対象照合のテスト: `swiftc native/pets/BotActivity.swift native/pets/OrcaActivity.swift native/pets/SessionReceipts.swift native/pets/PetsNavigation.swift test/pets-navigation.swift -o /tmp/maruta-pets-navigation && /tmp/maruta-pets-navigation`。
 
-混在表示・通常ナビゲーションの回帰テスト: `swiftc native/pets/BotActivity.swift native/pets/OrcaActivity.swift native/pets/PetsNavigation.swift test/pets-ordinary-navigation.swift -o /tmp/maruta-pets-ordinary && /tmp/maruta-pets-ordinary`。
+混在表示・通常ナビゲーションの回帰テスト: `swiftc native/pets/BotActivity.swift native/pets/OrcaActivity.swift native/pets/SessionReceipts.swift native/pets/PetsNavigation.swift test/pets-ordinary-navigation.swift -o /tmp/maruta-pets-ordinary && /tmp/maruta-pets-ordinary`。
+
+共有既読の回帰: `node --test test/session-receipts.test.cjs`、Macの両画面統合: `Electron test/orca-read-state-ui.cjs`（ビルド後、すべて隔離fixture）。Nativeの実取得経路: `swiftc native/pets/BotActivity.swift native/pets/SessionReceipts.swift native/pets/OrcaActivity.swift test/pets-read-cycle.swift -o /tmp/maruta-read-cycle && /tmp/maruta-read-cycle`。

@@ -3,14 +3,24 @@ const {createHash}=require('node:crypto');
 const {query}=require('./orca.cjs');
 const {classifySessionReport}=require('./orca-attention.cjs');
 const {redact}=require('./redact.cjs');
+const {replyRevision,latestReply}=require('./session-receipts.cjs');
 const displayName=value=>typeof value==='string'&&!['-','—'].includes(value.trim())?value.trim():'';
 const worktreeId=value=>typeof value==='string'?value.replace(/^id:/,'').normalize('NFC'):'';
 
 class OrcaSessionList {
-  constructor(store,request=query){this.store=store;this.request=request;this.fullReports=new Map();this.botsBySession=new Map();this.worktreesById=new Map();this.projectsById=new Map();}
+  constructor(store,request=query,receipts=null){const seen=new Set(),imports=new Map();this.receipts=receipts||{has:(id,key)=>seen.has(id+':'+key),acknowledge:(id,key)=>seen.add(id+':'+key),importLegacy:(id,old,key)=>{const marker=id+':'+old;if(!imports.has(marker))imports.set(marker,key);if(imports.get(marker)===key)seen.add(id+':'+key);}};this.legacyReads=new Map();this.observed=new Map();this.store=store;this.request=request;this.fullReports=new Map();this.botsBySession=new Map();this.worktreesById=new Map();this.projectsById=new Map();}
   read(){
     if(!this.pending)this.pending=this.collect().finally(()=>{this.pending=null;});
     return this.pending;
+  }
+  migrateReads(entries){
+    if(!Array.isArray(entries)||entries.length>10000)throw Error('既読履歴を確認できません。');
+    for(const row of entries)if(Array.isArray(row)&&typeof row[0]==='string'&&/^[a-f0-9]{64}$/.test(row[1]))this.legacyReads.set(row[0],row[1]);
+  }
+  markRead(id,key){
+    if(!this.observed.get(id)?.has(key))throw Error('この返信の表示を再取得してください。');
+    this.receipts.acknowledge(id,key);
+    return {id,revision:key};
   }
   async identifyWorktrees(){
     let worktrees;
@@ -88,7 +98,7 @@ class OrcaSessionList {
     for(const {sessionId,linkedTitle} of links)if(!byId.has(sessionId))byId.set(sessionId,{title:linkedTitle||sessionId});
     for(const id of this.fullReports.keys())if(!byId.has(id))this.fullReports.delete(id);
     await Promise.all([...byId].filter(([id,a])=>{
-      if(a.state==='working'||!(a.lastAssistantMessage?.length>=200))return false;
+      if(a.state==='working'||!a.lastAssistantMessage)return false;
       const cached=this.fullReports.get(id);
       return cached?.version!==JSON.stringify([a.updatedAt,a.lastAssistantMessage])||Boolean(cached.retryAt&&Date.now()>=cached.retryAt);
     }).sort(([,a],[,b])=>(b.updatedAt||0)-(a.updatedAt||0))
@@ -96,14 +106,14 @@ class OrcaSessionList {
         const version=JSON.stringify([a.updatedAt,a.lastAssistantMessage]);
         const cached=this.fullReports.get(id);
         if(cached?.version===version&&(!cached.retryAt||Date.now()<cached.retryAt))return;
-        let body=a.lastAssistantMessage,retryAt;
+        let body=a.lastAssistantMessage,retryAt,reply;
         try{
-          const history=await this.request(['agent','read','orca_session_id:'+id,'--limit','12']);
+          const history=await this.request(['agent','read','orca_session_id:'+id,'--limit','100']);
           const latest=history.entries.findLast(e=>e.kind==='message'&&e.role==='assistant');
-          if(history.orcaSessionId===id&&latest?.text?.startsWith(body))body=latest.text;
+          if(history.orcaSessionId===id&&latest?.text?.startsWith(body)){reply=latestReply(history,body);body=latest.text;}
           else retryAt=Date.now()+30000;
         }catch{retryAt=Date.now()+30000;}
-        this.fullReports.set(id,{version,body,retryAt});
+        this.fullReports.set(id,{version,body,retryAt,reply});
       }));
     return [...byId].map(([id,a])=>{
       const worktree=worktreesById.get(worktreeId(a.worktreeId));
@@ -115,11 +125,21 @@ class OrcaSessionList {
       const cached=this.fullReports.get(id);
       const body=(cached?.version===JSON.stringify([a.updatedAt,a.lastAssistantMessage])?cached.body:a.lastAssistantMessage)||'';
       const action=state==='working'?null:classifySessionReport(body,{blocked:state==='blocked',failed:state==='failed'});
-      if(action?.type==='result')action.resultKey=createHash('sha256').update(JSON.stringify([a.updatedAt,a.lastAssistantMessage])).digest('hex');
+      const confirmed=state!=='working'&&cached?.version===JSON.stringify([a.updatedAt,a.lastAssistantMessage])?cached.reply:null;
+      let reply=null;
+      if(confirmed){
+        const key=replyRevision(id,confirmed.text,confirmed.context);
+        const legacyKey=createHash('sha256').update(JSON.stringify([a.updatedAt,a.lastAssistantMessage])).digest('hex');
+        if(this.legacyReads.get(id)===legacyKey&&!this.receipts.has(id,key))this.receipts.importLegacy(id,legacyKey,key);
+        if(!this.observed.has(id))this.observed.set(id,new Set());
+        this.observed.get(id).add(key);
+        reply={revision:key,unread:!this.receipts.has(id,key)};
+        if(action?.type==='result')action.resultKey=key;
+      }
       return {id,title:a.title||id,workspace:worktree?.displayName||a.workspace||'',worktreeId:a.worktreeId||'',repo:a.repo||'',
         worktreeKey:worktree?.identity?.key||'',worktreePath:worktree?.path||'',
         orcaProjectId:project?.id||worktree?.projectId||'',orcaProjectName:displayName(project?.displayName)||displayName(a.repo)||'',
-        state,bot,updatedAt:a.updatedAt||0,action,report:redact(body).slice(0,700),artifact:'',
+        state,bot,reply,updatedAt:a.updatedAt||0,action,report:redact(body).slice(0,700),artifact:'',
         todos:links.filter(link=>link.sessionId===id).map(({sessionId,linkedTitle,...todo})=>todo)};
     }).sort((a,b)=>b.updatedAt-a.updatedAt||a.id.localeCompare(b.id));
   }

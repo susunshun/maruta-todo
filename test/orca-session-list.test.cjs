@@ -22,7 +22,7 @@ test('session overview deduplicates local agents, retains task links, and never 
   });
   const [rows,same]=await Promise.all([service.read(),service.read()]);
   assert.equal(rows,same);
-  assert.equal(calls.length,4);
+  assert.equal(calls.length,5);
   assert.deepEqual(rows.map(row=>row.id),['one','two','sleeping']);
   assert.equal(rows[0].title,'Latest');
   assert.equal(rows[0].action,null);
@@ -48,7 +48,7 @@ test('complete previews preserve new result identity and reject another session 
   assert.equal((await service.read())[0].action.resultKey,first.action.resultKey);
   assert.equal(reads,1);
   version=2;
-  assert.notEqual((await service.read())[0].action.resultKey,first.action.resultKey);
+  assert.equal((await service.read())[0].action.resultKey,first.action.resultKey);
   version=3;
   assert.equal((await service.read())[0].action,null);
 });

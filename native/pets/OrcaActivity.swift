@@ -1,7 +1,7 @@
 import AppKit
 
 struct Activity {
-    let label: String
+    var label: String
     let color: NSColor
     var working = false
     var attention = false
@@ -34,6 +34,20 @@ struct Activity {
 
     private static var cachedBots: [BotList.Result.Bot] = []
     private static var cachedChats: [String: [BotChats.Result.Chat]] = [:]
+
+    private static var cachedReplies: [String: (String, String)] = [:]
+
+    func refreshedReads() -> Activity {
+        var value = self
+        let receipts = SessionReceipts()
+        for index in value.sessions.indices {
+            value.sessions[index].unread = !value.sessions[index].revision.isEmpty && !receipts.has(value.sessions[index].id, value.sessions[index].revision)
+        }
+        let count = value.sessions.filter(\.unread).count
+        value.unreadBadge = count > 0 ? String(count) : nil
+        if !value.working && !value.attention { value.label = count > 0 ? "新着返信  \(count)" : "ひと休み" }
+        return value
+    }
 
     static func read() -> Activity {
         var notice: [String] = []
@@ -75,6 +89,33 @@ struct Activity {
             } catch { notice.append(bot.name + " の担当作業を取得できません") }
         }
         sessions += BotSession.ordinary(agents: agents, excluding: botIDs, seen: seen)
+        let receipts = SessionReceipts()
+        for index in sessions.indices {
+            let snapshot = sessions[index]
+            sessions[index].revision = ""
+            sessions[index].unread = false
+            guard snapshot.state != "working", !snapshot.preview.isEmpty else { continue }
+            let id = BotSession.sessionID(snapshot.id)
+            let version = "\(snapshot.updatedAt):\(snapshot.preview)"
+            var revision: String?
+            if let cached = cachedReplies[id], cached.0 == version { revision = cached.1 }
+            else {
+                do {
+                    let history = try fetch(PetReplyHistory.self, ["agent", "read", "orca_session_id:" + id, "--limit", "100"]).result
+                    if BotSession.sessionID(history.orcaSessionId) == id, let (text, context) = history.latest(preview: snapshot.preview) {
+                        revision = SessionReceipts.revision(id: id, text: text, context: context)
+                        cachedReplies[id] = (version, revision!)
+                    }
+                } catch { notice.append("「\(snapshot.title)」の返信確認状態を取得できません") }
+            }
+            guard let revision else { continue }
+            // Import only an exact legacy acknowledgement; never reset or guess older history.
+            if !snapshot.revision.isEmpty, seen[snapshot.key] == snapshot.revision, !receipts.has(id, revision) {
+                do { try receipts.importLegacy(id, snapshot.revision, revision) } catch { notice.append("既読履歴を保存できません") }
+            }
+            sessions[index].revision = revision
+            sessions[index].unread = !receipts.has(id, revision)
+        }
         sessions = BotSession.sorted(sessions)
         let visibleIDs = Set(sessions.map { BotSession.sessionID($0.id) })
         var workerWorking = 0, workerAttention = 0

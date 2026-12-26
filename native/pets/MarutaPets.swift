@@ -2,7 +2,7 @@ import AppKit
 import ImageIO
 
 private let hideRequest = Notification.Name("local.maruta.todo.pets.hide")
-private let visibilityFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+private let visibilityFile = ProcessInfo.processInfo.environment["MARUTA_PETS_VISIBILITY_FILE"].map { URL(fileURLWithPath:$0) } ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("Maruta Pets/visibility.json")
 
 private enum PetStyle: String, CaseIterable {
@@ -196,7 +196,9 @@ final class Companion: NSObject, NSApplicationDelegate {
     }
 
     func updateList() {
-        let activity = pet.activity
+        let activity = pet.activity.refreshedReads()
+        pet.activity = activity
+        pet.needsDisplay = true
         let notice = [activity.listNotice, navigationMessage].compactMap { $0 }.joined(separator: "\n")
         let attention = activity.attention ? activity.label : nil
         guard displayedSessions != activity.sessions || displayedNotice != notice || displayedAttention != attention else { return }
@@ -259,9 +261,14 @@ final class Companion: NSObject, NSApplicationDelegate {
         func finish(_ success: Bool) {
             navigating = false
             if success {
-                var seen = UserDefaults.standard.dictionary(forKey: "marutaBotReadReplies") as? [String: String] ?? [:]
-                if !session.revision.isEmpty { seen[session.key] = session.revision }
-                UserDefaults.standard.set(seen, forKey: "marutaBotReadReplies")
+                do {
+                    if !session.revision.isEmpty { try SessionReceipts().acknowledge(session.id, session.revision) }
+                } catch {
+                    navigationMessage = "既読状態を保存できませんでした。再試行してください。"
+                    updateList()
+                    return
+                }
+                pet.activity = pet.activity.refreshedReads()
                 closeList()
                 poll()
             } else {
@@ -380,7 +387,7 @@ final class Companion: NSObject, NSApplicationDelegate {
         DispatchQueue.global(qos: .utility).async {
             let activity = Activity.read()
             DispatchQueue.main.async {
-                self.pet.activity = activity
+                self.pet.activity = activity.refreshedReads()
                 if self.list.isShown { self.updateList() }
                 self.pet.needsDisplay = true
                 let badgeHint = activity.unreadBadge.map { "　未読 \($0)件" } ?? ""

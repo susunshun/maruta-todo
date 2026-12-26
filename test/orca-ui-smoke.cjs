@@ -9,6 +9,7 @@ process.env.MICHI_DATA_DIR=path.join(dir,'store');
 const orca=require('../electron/orca.cjs');
 let opened=0,reads=0;
 orca.query=async args=>{
+  if(args[0]==='agent'&&args[1]==='read')return {orcaSessionId:args[2].replace('orca_session_id:',''),entries:[{kind:'message',role:'user',text:'依頼'},{kind:'message',role:'assistant',text:args[2].endsWith('result')?'結果：成果物を保存しました。':'確認相手は誰ですか？'}]};
   if(args[0]==='bot'&&args[1]==='list')return {bots:[{id:'bot-id',name:'丸太くん',paused:true}]};
   if(args[0]==='bot'&&args[1]==='work')return {items:[{dispatchId:'worker-dispatch'}]};
   if(args[0]==='orchestration')return {dispatch:{processIncarnation:'structured:working',hostScope:{hostId:'local'}},worker:{worktreeId:'repo::work'}};

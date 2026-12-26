@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useState,useRef} from 'react';
 import ChatMarkdown from './ChatMarkdown.jsx';
 import {stateLabels,runtimeState,groupStates,groupByWorktree,projectName} from './orca-overview-model.cjs';
 
@@ -31,9 +31,10 @@ function IdentityIcon({bot,group=false,Icon}) {
 
 function SessionStatus({session,resultRead}) {
   const {action,state}=session;
-  const label=action?.type==='result'?(resultRead?'結果あり':'新着結果'):actions[action?.type];
+  const label=action?.type==='result'?(!session.reply?'返信確認中':resultRead?'結果あり':'新着結果'):actions[action?.type]|| (session.reply?(resultRead?'返信あり':'新着返信'):null);
   return <span className="orca-table-status">
-    {label&&<span className={'orca-overview-state'+(actions[action?.type]?' attention':action?.type==='result'&&!resultRead?' fresh':'')}>{label}</span>}
+    {label&&<span className={'orca-overview-state'+(actions[action?.type]?' attention':session.reply?.unread?' fresh':'')}>{label}</span>}
+    {actions[action?.type]&&session.reply?.unread&&<span className="orca-overview-state fresh">新着返信</span>}
     <StatusBadge state={state}/>
   </span>;
 }
@@ -41,22 +42,32 @@ function SessionStatus({session,resultRead}) {
 function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,compact=false,Icon}) {
   const [places,setPlaces]=useState(null),[error,setError]=useState(''),[opening,setOpening]=useState(false);
   const {id,title,workspace,state,todos,report,action,artifact,updatedAt}=session;
-  const label=action?.type==='result'?(resultRead?'結果あり':'新着結果'):actions[action?.type];
+  const label=action?.type==='result'?(!session.reply?'返信確認中':resultRead?'結果あり':'新着結果'):actions[action?.type]|| (session.reply?(resultRead?'返信あり':'新着返信'):null);
   const requiresAction=Boolean(actions[action?.type]);
-  const unread=action?.type==='result'&&!resultRead;
+  const unread=Boolean(session.reply)&&!resultRead;
+  const openedReply=useRef(null);
   async function open(key) {
     if (opening) return;
     setError('');setOpening(true);
     try {
       const result=await api.orcaOpen(id,key);
       setPlaces(result.places??null);
+      if(result.opened&&session.reply)await onReadResult(id,session.reply.revision);
     } catch(e){setError(e.message);}
     finally{setOpening(false);}
   }
+  async function confirm(snapshot){
+    if(!snapshot?.revision)return;
+    try{await onReadResult(id,snapshot.revision);}catch(e){setError(e.message);}
+  }
   return <details className={'orca-overview-session'+(compact?' orca-table-session':'')} onToggle={event=>{
-    if(event.currentTarget.open&&unread)onReadResult(id,action.resultKey);
+    if(event.currentTarget.open){
+      const snapshot=openedReply.current||session.reply;
+      openedReply.current=snapshot;
+      if(snapshot)confirm(snapshot);
+    }else openedReply.current=null;
   }}>
-    <summary>
+    <summary onClick={event=>{if(!event.currentTarget.parentElement.open)openedReply.current=session.reply||{revision:null};}}>
       <strong className="orca-overview-session-title"><IdentityIcon bot={session.bot} Icon={Icon}/><span>{title}</span></strong>
       {compact?<span className="orca-table-preview">{action?.summary||report||'表示できる作業履歴はまだありません。'}</span>:<>
       {showWorkspace&&<span className="orca-overview-session-workspace">
@@ -66,6 +77,7 @@ function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,c
         <span className={'orca-overview-state'+(requiresAction?' attention':unread?' fresh':'')}>{label}</span>
         <span className="orca-overview-next-summary">{action.summary}</span>
       </span>}
+      {requiresAction&&unread&&<span className="orca-overview-state fresh">新着返信</span>}
       <span className="orca-overview-session-meta">
         <StatusBadge state={state}/>
         <span>{updatedAt>1?'更新 '+date.format(updatedAt):'更新日時不明'}</span>
@@ -79,7 +91,7 @@ function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,c
       {artifact&&<p><strong>成果物　</strong>{artifact}</p>}
       <div className="orca-overview-actions">
         <button className="btn small" disabled={opening} onClick={()=>open()}>Orcaで開く</button>
-        {unread&&<button className="text-btn" onClick={()=>onReadResult(id,action.resultKey)}>既読にする</button>}
+        {unread&&<button className="text-btn" onClick={()=>confirm(session.reply)}>既読にする</button>}
       </div>
       {todos.length>0&&<div className="orca-overview-actions">{todos.map(todo=>
         <button className="text-btn" key={todo.id} onClick={async()=>{
@@ -97,7 +109,7 @@ function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,c
   </details>;
 }
 
-function WorktreeTable({groups,Icon,renderSession,readResults}) {
+function WorktreeTable({groups,Icon,renderSession}) {
   return <div className="orca-table-wrap" role="region" aria-label="ワークツリー別セッション表" tabIndex="0">
     <table className="orca-compact-table">
       <caption className="sr-only">ワークツリーごとにまとめたOrcaセッション。セッション名から詳細と操作を開けます。</caption>
@@ -113,7 +125,7 @@ function WorktreeTable({groups,Icon,renderSession,readResults}) {
             {session.bot&&group.name!==session.bot.name&&<small className="orca-table-worktree orca-table-bot-owner"><IdentityIcon bot={session.bot} Icon={Icon}/><span>{session.bot.name}</span></small>}
             {group.disambiguation&&<small className="orca-table-path" title={group.disambiguation}>{group.disambiguation}</small>}
           </td>
-          <td><SessionStatus session={session} resultRead={readResults.get(session.id)===session.action?.resultKey}/></td>
+          <td><SessionStatus session={session} resultRead={Boolean(session.reply&&!session.reply.unread)}/></td>
           <td>{renderSession(session,true)}</td>
         </tr>)}
       </tbody>)}
@@ -124,32 +136,25 @@ function WorktreeTable({groups,Icon,renderSession,readResults}) {
 export default function OrcaOverview(props) {
   const [sessions,setSessions]=useState([]),[status,setStatus]=useState('loading');
   const [revision,refresh]=useState(0);
-  const [readResults,setReadResults]=useState(loadReadResults);
+  const acknowledgements=useRef(new Set());
   const [showSessions,setShowSessions]=useState(()=>{
     try{return localStorage.getItem(sessionViewKey)==='sessions';}catch{return false;}
   });
   const groups=showSessions?[]:groupByWorktree(sessions);
-  useEffect(()=>{
-    try{localStorage.setItem(resultHistoryKey,JSON.stringify([...readResults]));}catch{}
-  },[readResults]);
   function changeSessionView(show){
     setShowSessions(show);
     try{localStorage.setItem(sessionViewKey,show?'sessions':'worktrees');}catch{}
   }
-  function markResultRead(id,key){
-    setReadResults(previous=>{
-      if(previous.get(id)===key)return previous;
-      const next=new Map(previous);
-      next.delete(id);
-      next.set(id,key);
-      if(next.size>500)next.delete(next.keys().next().value);
-      return next;
-    });
+  async function markResultRead(id,key){
+    if(!key)return;
+    await api.orcaReadReply(id,key);
+    acknowledgements.current.add(id+':'+key);
+    setSessions(previous=>previous.map(row=>row.id===id&&row.reply?.revision===key?{...row,reply:{...row.reply,unread:false}}:row));
   }
   function renderSession(session,compact=false){
     return <SessionCard key={session.id} session={session} Icon={props.Icon} showWorkspace={showSessions} compact={compact}
       onOpenTask={props.onOpenTask} onReadResult={markResultRead}
-      resultRead={readResults.get(session.id)===session.action?.resultKey}/>;
+      resultRead={Boolean(session.reply&&!session.reply.unread)}/>;
   }
   useEffect(()=>{
     let live=true,timer;
@@ -157,12 +162,12 @@ export default function OrcaOverview(props) {
       try{
         const list=await api.orcaSessionList();
         if(live){
-          setSessions(list);setStatus('ready');
+          setSessions(list.map(row=>row.reply&&acknowledgements.current.has(row.id+':'+row.reply.revision)?{...row,reply:{...row.reply,unread:false}}:row));setStatus('ready');
         }
       }catch(e){if(live)setStatus(e.message);}
       finally{if(live)timer=setTimeout(update,5000);}
     }
-    update();
+    (async()=>{try{await api.orcaMigrateReads([...loadReadResults()]);}catch{}if(live)update();})();
     return ()=>{live=false;clearTimeout(timer);};
   },[revision,props.relatedRevision]);
   return <main className="main-panel orca-overview" aria-label="Orca セッション">
@@ -178,7 +183,7 @@ export default function OrcaOverview(props) {
             <button type="button" aria-pressed={!showSessions} onClick={()=>changeSessionView(false)}>ワークツリー別</button>
             <button type="button" aria-pressed={showSessions} onClick={()=>changeSessionView(true)}>セッション別</button>
           </div>
-          {showSessions?sessions.map(session=>renderSession(session)):<WorktreeTable groups={groups} Icon={props.Icon} renderSession={renderSession} readResults={readResults}/>}
+          {showSessions?sessions.map(session=>renderSession(session)):<WorktreeTable groups={groups} Icon={props.Icon} renderSession={renderSession}/>}
           {status==='loading'&&<p className="muted" role="status">セッションを確認中…</p>}
           {status==='ready'&&!sessions.length&&<p className="muted">表示できるOrcaセッションはありません。</p>}
           {status!=='ready'&&status!=='loading'&&<p className="orca-overview-error" role="alert">{status}</p>}

@@ -228,8 +228,10 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
 
     handle('state',projectId=>state(projectId));
     const refinements=new TaskRefinement(store,(skillCwd)=>new CodexClient({cwd:skillCwd??cwd,executable:store.settings().codexPath||discoverCodex()}));
-    const sessionList=new (require('./orca-session-list.cjs').OrcaSessionList)(store);
+    const sessionList=new (require('./orca-session-list.cjs').OrcaSessionList)(store,orca.query,new (require('./session-receipts.cjs').SessionReceipts)(process.env.MARUTA_RECEIPTS_DIR||path.join(app.getPath('appData'),'Maruta TODO','session-receipts-v1')));
     handle('orcaSessionList',()=>sessionList.read());
+    handle('orcaReadReply',(id,key)=>sessionList.markRead(id,key));
+    handle('orcaMigrateReads',entries=>sessionList.migrateReads(entries));
     handle('refinementCopy',markdown=>{text(markdown,'依頼書',80000);clipboard.writeText(markdown);});
     handle('refinementLoad',id=>refinements.load(id));
     handle('refinementGenerate',(id,mode,answers,phase,draft,level)=>refinements.generate(id,mode,answers,phase,true,draft,{level}));

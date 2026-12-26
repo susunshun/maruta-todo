@@ -6,6 +6,7 @@ struct OrdinaryNavigationTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
+        setenv("MARUTA_RECEIPTS_DIR", directory.appendingPathComponent("receipts").path, 1)
         let cli = directory.appendingPathComponent("orca-fixture")
         let fixture = directory.appendingPathComponent("responses.json")
         let script = #"""

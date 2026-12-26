@@ -5,7 +5,7 @@ app="../../dist/Maruta Pets.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 rm -f "$app/Contents/Resources/open-session.cjs"
 cp Assets/dog-*.png Assets/silver-*.png Assets/silver-jump.gif "$app/Contents/Resources/"
-swiftc -O BotActivity.swift OrcaActivity.swift PetsNavigation.swift MarutaPets.swift -o "$app/Contents/MacOS/MarutaPets"
+swiftc -O BotActivity.swift OrcaActivity.swift SessionReceipts.swift PetsNavigation.swift MarutaPets.swift -o "$app/Contents/MacOS/MarutaPets"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>

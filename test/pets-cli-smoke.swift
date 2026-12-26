@@ -4,6 +4,9 @@ import AppKit
 @main
 struct PetsCLISmoke {
     static func main() {
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        setenv("MARUTA_RECEIPTS_DIR", temporary.path, 1)
+        defer { try? FileManager.default.removeItem(at:temporary) }
         let activity = Activity.read()
         guard activity.label != Activity.offline.label else {
             fputs("Pets cannot connect to Orca bots\n", stderr)
