@@ -55,7 +55,13 @@ app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',
       const panel=await wait(()=>document.querySelector('.orca-overview-session-panel'));
       await wait(()=>panel.querySelectorAll('.orca-overview-session').length===5);
       const table=panel.querySelector('.orca-compact-table');
-      if(!table||JSON.stringify([...table.querySelectorAll('thead th')].map(th=>th.textContent))!==JSON.stringify(['プロジェクト','ワークツリー','セッション','状態','更新']))throw Error('Canonical 02 table columns missing');
+      if(!table||JSON.stringify([...table.querySelectorAll('thead th')].map(th=>th.textContent))!==JSON.stringify(['更新','プロジェクト','ワークツリー','状態','セッション']))throw Error('Update-first table columns missing');
+      const widths=[...table.querySelectorAll('th')].map(e=>e.getBoundingClientRect().width),total=table.getBoundingClientRect().width;
+      for(const [index,ratio] of [0.07,0.15,0.12,0.14,0.52].entries())if(Math.abs(widths[index]/total-ratio)>0.005)throw Error('Incorrect column allocation');
+      for(const row of table.querySelectorAll('tr[data-session-id]')){
+        const cells=row.children;
+        if(!cells[0].classList.contains('orca-table-update')||!cells[1].querySelector('.orca-table-project')||!cells[2].querySelector('.orca-table-worktree')||!cells[3].querySelector('.orca-table-status')||!cells[4].querySelector('.orca-table-session'))throw Error('Row cells do not match header order');
+      }
       if(table.querySelector('[rowspan]')||table.querySelectorAll('tbody').length!==4||table.querySelectorAll('tr[data-session-id]').length!==5)throw Error('Incorrect table grouping or merged cells');
       if(panel.querySelector('.orca-overview-worktree'))throw Error('Nested project frames remain');
       const group=key=>[...table.querySelectorAll('tbody')].find(row=>row.dataset.worktreeKey===key);
@@ -116,7 +122,7 @@ app.on('browser-window-created',(_,win)=>win.webContents.once('did-finish-load',
     console.log('Screenshot: '+path.join(dir,'orca-overview.png'));
     win.setMinimumSize(600,650);win.setContentSize(760,910);
     await win.webContents.executeJavaScript(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
-    await win.webContents.executeJavaScript(`(()=>{const wrap=document.querySelector('.orca-table-wrap');if(wrap.scrollWidth<=wrap.clientWidth)throw Error('Narrow table must scroll without compressing its columns');if(document.documentElement.scrollWidth>innerWidth)throw Error('Table overflow escaped to page');wrap.scrollLeft=wrap.scrollWidth;})()`);
+    await win.webContents.executeJavaScript(`(()=>{const wrap=document.querySelector('.orca-table-wrap');if(wrap.scrollWidth<=wrap.clientWidth)throw Error('Narrow table must scroll without compressing its columns');if(document.documentElement.scrollWidth>innerWidth)throw Error('Table overflow escaped to page');for(const badge of wrap.querySelectorAll('.orca-table-status .orca-overview-state')){const b=badge.getBoundingClientRect(),c=badge.closest('td').getBoundingClientRect();if(b.left<c.left||b.right>c.right)throw Error('Status label escaped its narrow column');}for(const icon of wrap.querySelectorAll('.orca-overview-kind-icon svg'))if(icon.getBoundingClientRect().width<11)throw Error('Bot icon compressed');wrap.scrollLeft=wrap.scrollWidth;})()`);
     await win.webContents.executeJavaScript(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
     fs.writeFileSync(path.join(dir,'orca-overview-narrow.png'),(await win.webContents.capturePage()).toPNG());
     console.log('Narrow screenshot: '+path.join(dir,'orca-overview-narrow.png'));

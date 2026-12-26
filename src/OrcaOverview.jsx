@@ -101,20 +101,20 @@ function WorktreeTable({groups,Icon,renderSession,readResults}) {
   return <div className="orca-table-wrap" role="region" aria-label="ワークツリー別セッション表" tabIndex="0">
     <table className="orca-compact-table">
       <caption className="sr-only">ワークツリーごとにまとめたOrcaセッション。セッション名から詳細と操作を開けます。</caption>
-      <colgroup><col className="orca-col-project"/><col className="orca-col-worktree"/><col className="orca-col-session"/><col className="orca-col-state"/><col className="orca-col-update"/></colgroup>
-      <thead><tr>{['プロジェクト','ワークツリー','セッション','状態','更新'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
+      <colgroup><col className="orca-col-update"/><col className="orca-col-project"/><col className="orca-col-worktree"/><col className="orca-col-state"/><col className="orca-col-session"/></colgroup>
+      <thead><tr>{['更新','プロジェクト','ワークツリー','状態','セッション'].map(label=><th key={label} scope="col">{label}</th>)}</tr></thead>
       {groups.map(group=><tbody key={group.key} className="orca-table-group" data-worktree-key={group.key} aria-label={group.projectName+' / '+group.name}>
         {group.sessions.map((session,index)=><tr key={session.id} className={'orca-table-row'+(index===0?' group-start':'')} data-session-id={session.id}>
+          <td className="orca-table-update">{session.updatedAt>1?<time title={date.format(session.updatedAt)} dateTime={new Date(session.updatedAt).toISOString()}>{clock.format(session.updatedAt)}</time>:<span title="更新日時不明">—</span>}</td>
           <td className={index?'orca-table-repeat-project':''} title={groupStates(group.sessions).map(status=>status.label+' '+status.count+'件').join(' / ')}>
-            <span className="orca-table-project"><IdentityIcon bot={session.bot} group Icon={Icon}/><strong>{projectName(session)}</strong></span>
+            <span className="orca-table-project" title={projectName(session)}><IdentityIcon bot={session.bot} group Icon={Icon}/><strong>{projectName(session)}</strong></span>
           </td>
-          <td><span className="orca-table-worktree">{session.bot&&group.name===session.bot.name?<IdentityIcon bot={session.bot} Icon={Icon}/>:<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 6v12m0-6h6a6 6 0 0 0 6-6"/><circle cx="6" cy="4" r="2"/><circle cx="6" cy="20" r="2"/><circle cx="18" cy="4" r="2"/></svg>}<span>{group.name}</span></span>
+          <td><span className="orca-table-worktree" title={group.name}>{session.bot&&group.name===session.bot.name?<IdentityIcon bot={session.bot} Icon={Icon}/>:<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 6v12m0-6h6a6 6 0 0 0 6-6"/><circle cx="6" cy="4" r="2"/><circle cx="6" cy="20" r="2"/><circle cx="18" cy="4" r="2"/></svg>}<span>{group.name}</span></span>
             {session.bot&&group.name!==session.bot.name&&<small className="orca-table-worktree orca-table-bot-owner"><IdentityIcon bot={session.bot} Icon={Icon}/><span>{session.bot.name}</span></small>}
             {group.disambiguation&&<small className="orca-table-path" title={group.disambiguation}>{group.disambiguation}</small>}
           </td>
-          <td>{renderSession(session,true)}</td>
           <td><SessionStatus session={session} resultRead={readResults.get(session.id)===session.action?.resultKey}/></td>
-          <td>{session.updatedAt>1?<time title={date.format(session.updatedAt)} dateTime={new Date(session.updatedAt).toISOString()}>{clock.format(session.updatedAt)}</time>:<span title="更新日時不明">—</span>}</td>
+          <td>{renderSession(session,true)}</td>
         </tr>)}
       </tbody>)}
     </table>
