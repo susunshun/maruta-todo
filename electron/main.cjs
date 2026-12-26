@@ -2,7 +2,6 @@
 const {GoogleWorkspace}=require('./google-workspace.cjs');
 const {RaindropAuth,loadRaindropClient}=require('./raindrop-auth.cjs');
 const {RaindropWorkspace}=require('./raindrop-workspace.cjs');
-const {Secretary,outgoing}=require('./secretary.cjs');
 const {TaskRefinement}=require('./task-refinement.cjs');
 const {ArticleSummaries}=require('./article-summaries.cjs');
 const {ReadingList}=require('./reading-list.cjs');
@@ -83,7 +82,7 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
       }
       throw new Error('Petsの表示状態を確認できませんでした。');
     });
-    handle('revealSecretaryFile',value=>{
+    handle('revealArtifactFile',value=>{
       if(typeof value!=='string'||!path.isAbsolute(value)||value.startsWith('//')||!fs.existsSync(value))
         throw new Error('ファイルが見つかりません。');
       shell.showItemInFolder(value);
@@ -229,27 +228,11 @@ if(!app.requestSingleInstanceLock()){app.quit();}else{
 
     handle('state',projectId=>state(projectId));
     const refinements=new TaskRefinement(store,(skillCwd)=>new CodexClient({cwd:skillCwd??cwd,executable:store.settings().codexPath||discoverCodex()}));
-    const conversation=new (require('./secretary-conversation.cjs').SecretaryConversation)(dataDir);
-    const secretarySessions=new (require('./secretary-sessions.cjs').SecretarySessions)(conversation,store);
-    handle('secretarySessions',()=>secretarySessions.read());
-    handle('secretaryConnect',()=>conversation.connect());
-    handle('secretaryRead',()=>conversation.read());
-    handle('secretaryAcknowledge',tag=>conversation.acknowledge(tag));
-    handle('secretaryTalk',(message,replyTo)=>conversation.send(message,replyTo));
-    const secretary=new Secretary(store,refinements,safeStorage);
-    handle('secretaryList',(project,task)=>secretary.list(project,task));
-    handle('secretaryCreate',(project,task,message,mode)=>secretary.create(project,task,message,mode));
-    handle('secretaryOperate',(id,version,action,opts)=>secretary.operate(id,version,action,opts));
-    handle('secretaryIntent',(...args)=>secretary.intent(...args));
-    handle('secretaryTargets',()=>secretary.orca.list());
-    handle('secretaryPreview',(id,version)=>{
-      const r=secretary.get(id);
-      if(r.version!==version||r.state!=='ready')throw new Error('送信する版を再確認してください。');
-      return outgoing(r,r.revisions.at(-1)).body;
-    });
+    const sessionList=new (require('./orca-session-list.cjs').OrcaSessionList)(store);
+    handle('orcaSessionList',()=>sessionList.read());
     handle('refinementCopy',markdown=>{text(markdown,'依頼書',80000);clipboard.writeText(markdown);});
     handle('refinementLoad',id=>refinements.load(id));
-    handle('refinementGenerate',(id,mode,answers,phase,draft,level)=>refinements.generate(id,mode,answers,phase,true,draft,null,{level}));
+    handle('refinementGenerate',(id,mode,answers,phase,draft,level)=>refinements.generate(id,mode,answers,phase,true,draft,{level}));
     handle('refinementSave',(...args)=>refinements.save(...args));
     handle('refinementCancel',id=>refinements.cancel(id));
     app.once('before-quit',()=>{for(const id of refinements.jobs.keys())refinements.cancel(id);});

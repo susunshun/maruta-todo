@@ -1,0 +1,75 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {OrcaSessionList}=require('../electron/orca-session-list.cjs');
+
+test('session overview deduplicates local agents, retains task links, and never starts a secretary or reads mail',async()=>{
+  const calls=[];
+  const service=new OrcaSessionList({all:()=>[
+    {sessionId:'one',id:'todo',title:'Related Todo',projectId:'inbox'},
+    {sessionId:'sleeping',id:'other',title:'Sleeping Todo',projectId:'inbox'}
+  ]},async args=>{
+    calls.push(args);
+    assert.deepEqual(args,['agent','list']);
+    return {agents:[
+      {kind:'chat',orcaSessionId:'one',title:'Old',updatedAt:1,state:'done'},
+      {kind:'chat',orcaSessionId:'one',title:'Latest',updatedAt:4,state:'working',lastAssistantMessage:'テストは通りました。'},
+      {kind:'terminal',orcaSessionId:'two',title:'Question',updatedAt:3,state:'done',lastAssistantMessage:'確認相手は誰ですか？ token=private-value'},
+      {kind:'chat',orcaSessionId:'remote',hostId:'remote',updatedAt:5},
+      {kind:'other',orcaSessionId:'other',updatedAt:6}
+    ]};
+  });
+  const [rows,same]=await Promise.all([service.read(),service.read()]);
+  assert.equal(rows,same);
+  assert.equal(calls.length,1);
+  assert.deepEqual(rows.map(row=>row.id),['one','two','sleeping']);
+  assert.equal(rows[0].title,'Latest');
+  assert.equal(rows[0].action,null);
+  assert.equal(rows[0].todos[0].id,'todo');
+  assert.equal(rows[1].action.type,'answer');
+  assert.doesNotMatch(rows[1].report,/private-value/);
+  assert.equal(rows[2].state,'unknown');
+  assert.equal(rows[2].todos[0].id,'other');
+});
+
+test('complete previews preserve new result identity and reject another session history',async()=>{
+  let version=1,reads=0;
+  const preview='作業記録。'.repeat(50);
+  const service=new OrcaSessionList({all:()=>[]},async args=>{
+    if(args[1]==='list')return {agents:[{kind:'chat',orcaSessionId:'one',state:'done',updatedAt:version,lastAssistantMessage:preview}]};
+    reads++;
+    return {orcaSessionId:version===3?'wrong':'one',entries:[{kind:'message',role:'assistant',text:preview+'\n結果：成果物を保存しました。'}]};
+  });
+  const first=(await service.read())[0];
+  assert.equal(first.action.type,'result');
+  assert.match(first.report,/成果物/);
+  assert.equal((await service.read())[0].action.resultKey,first.action.resultKey);
+  assert.equal(reads,1);
+  version=2;
+  assert.notEqual((await service.read())[0].action.resultKey,first.action.resultKey);
+  version=3;
+  assert.equal((await service.read())[0].action,null);
+});
+
+test('a failed list refresh remains retryable',async()=>{
+  let fails=true;
+  const service=new OrcaSessionList({all:()=>[]},async()=>{if(fails)throw Error('offline');return {agents:[]};});
+  await assert.rejects(service.read(),/offline/);
+  fails=false;
+  assert.deepEqual(await service.read(),[]);
+});
+
+test('preview hydration progresses past already cached sessions',async()=>{
+  const read=[];
+  const service=new OrcaSessionList({all:()=>[]},async args=>{
+    const preview='進捗。'.repeat(80);
+    if(args[1]==='list')return {agents:Array.from({length:8},(_,i)=>({kind:'chat',orcaSessionId:'s'+i,state:'done',updatedAt:i,lastAssistantMessage:preview}))};
+    const id=args[2].replace('orca_session_id:','');
+    read.push(id);
+    return {orcaSessionId:id,entries:[{kind:'message',role:'assistant',text:preview+' 結果：保存しました。'}]};
+  });
+  await service.read();
+  assert.equal(read.length,6);
+  await service.read();
+  assert.equal(new Set(read).size,8);
+});

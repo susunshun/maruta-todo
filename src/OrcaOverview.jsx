@@ -1,6 +1,4 @@
 import React,{useEffect,useState} from 'react';
-import Secretary from './Secretary.jsx';
-import SecretaryConversation from './SecretaryConversation.jsx';
 import ChatMarkdown from './ChatMarkdown.jsx';
 
 const api=window.michi;
@@ -9,6 +7,7 @@ const states={
   failed:'失敗',unknown:'状態不明'
 };
 const actions={answer:'回答待ち',approval:'承認待ち',review:'レビュー待ち',unblock:'対応が必要'};
+// Keep existing preferences and read-result history across the consultation removal.
 const resultHistoryKey='maruta.secretary.readResults';
 const sessionViewKey='maruta.secretary.sessionView';
 const date=new Intl.DateTimeFormat('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
@@ -32,10 +31,10 @@ function groupByWorktree(sessions) {
 }
 
 function WorkingBadge({count}) {
-  return <span className="secretary-state secretary-working">作業中{count!=null&&' '+count+'件'}</span>;
+  return <span className="orca-overview-state orca-overview-working">作業中{count!=null&&' '+count+'件'}</span>;
 }
 
-function SessionCard({session,onReply,onOpenTask,resultRead,onReadResult,showWorkspace,Icon}) {
+function SessionCard({session,onOpenTask,resultRead,onReadResult,showWorkspace,Icon}) {
   const [places,setPlaces]=useState(null),[error,setError]=useState(''),[opening,setOpening]=useState(false);
   const {id,title,workspace,state,todos,report,action,artifact,updatedAt}=session;
   const label=action?.type==='result'?(resultRead?'結果あり':'新着結果'):actions[action?.type];
@@ -50,45 +49,44 @@ function SessionCard({session,onReply,onOpenTask,resultRead,onReadResult,showWor
     } catch(e){setError(e.message);}
     finally{setOpening(false);}
   }
-  return <details className="secretary-session" onToggle={event=>{
+  return <details className="orca-overview-session" onToggle={event=>{
     if(event.currentTarget.open&&unread)onReadResult(id,action.resultKey);
   }}>
     <summary>
       <strong>{title}</strong>
-      {showWorkspace&&<span className="secretary-session-workspace">
+      {showWorkspace&&<span className="orca-overview-session-workspace">
         <Icon name="folder" size={13}/><span>{workspace||'ワークツリー不明'}</span>
       </span>}
-      {label&&<span className="secretary-next">
-        <span className={'secretary-state'+(requiresAction?' attention':unread?' fresh':'')}>{label}</span>
-        <span className="secretary-next-summary">{action.summary}</span>
+      {label&&<span className="orca-overview-next">
+        <span className={'orca-overview-state'+(requiresAction?' attention':unread?' fresh':'')}>{label}</span>
+        <span className="orca-overview-next-summary">{action.summary}</span>
       </span>}
-      <span className="secretary-session-meta">
-        {state==='working'?<WorkingBadge/>:<span className="secretary-runtime-state">{states[state]||states.unknown}</span>}
+      <span className="orca-overview-session-meta">
+        {state==='working'?<WorkingBadge/>:<span className="orca-overview-runtime-state">{states[state]||states.unknown}</span>}
         <span>{updatedAt>1?'更新 '+date.format(updatedAt):'更新日時不明'}</span>
       </span>
-      {!label&&report&&<span className="secretary-session-preview">{report}</span>}
+      {!label&&report&&<span className="orca-overview-session-preview">{report}</span>}
     </summary>
-    <div className="secretary-session-body">
+    <div className="orca-overview-session-body">
       {!showWorkspace&&workspace&&<small>{workspace}</small>}
       {report&&<ChatMarkdown body={report}/>}
       {artifact&&<p><strong>成果物　</strong>{artifact}</p>}
-      <div className="secretary-actions">
+      <div className="orca-overview-actions">
         <button className="btn small" disabled={opening} onClick={()=>open()}>Orcaで開く</button>
-        <button className="btn small" onClick={()=>onReply(id)}>{action?.type==='answer'?'このセッションに回答':'このセッションについて相談'}</button>
         {unread&&<button className="text-btn" onClick={()=>onReadResult(id,action.resultKey)}>既読にする</button>}
       </div>
-      {todos.length>0&&<div className="secretary-actions">{todos.map(todo=>
+      {todos.length>0&&<div className="orca-overview-actions">{todos.map(todo=>
         <button className="text-btn" key={todo.id} onClick={async()=>{
           try{await onOpenTask(todo.id,todo.projectId);}
           catch(e){setError(e.message);}
         }}>Todo　{todo.title}</button>
       )}</div>}
       {places&&(places.length===0?<p>現在開いている作業場所はありません。</p>:
-        <div className="secretary-actions">{places.map(place=>
+        <div className="orca-overview-actions">{places.map(place=>
           <button key={place.key} className="btn small" disabled={opening}
             onClick={()=>open(place.key)}>{[place.workspace,place.title].filter(Boolean).join(' / ')}</button>
         )}</div>)}
-      {error&&<p className="secretary-error" role="alert">{error}</p>}
+      {error&&<p className="orca-overview-error" role="alert">{error}</p>}
     </div>
   </details>;
 }
@@ -96,27 +94,26 @@ function SessionCard({session,onReply,onOpenTask,resultRead,onReadResult,showWor
 function WorktreeGroup({group,open,onToggle,Icon,renderSession}) {
   const confirmations=group.sessions.filter(session=>actions[session.action?.type]).length;
   const working=group.sessions.filter(session=>session.state==='working').length;
-  return <details className="secretary-worktree" open={open}>
+  return <details className="orca-overview-worktree" open={open}>
     <summary onClick={event=>{event.preventDefault();onToggle(group.key);}}>
       <Icon name="folder" size={15}/>
-      <span className="secretary-worktree-name"><strong>{group.name}</strong>
+      <span className="orca-overview-worktree-name"><strong>{group.name}</strong>
         {group.repo&&group.repo!==group.name&&<small>{group.repo}</small>}
       </span>
-      <span className="secretary-worktree-counts">
-        {confirmations>0&&<span className="secretary-state attention">要対応 {confirmations}件</span>}
+      <span className="orca-overview-worktree-counts">
+        {confirmations>0&&<span className="orca-overview-state attention">要対応 {confirmations}件</span>}
         {working>0&&<WorkingBadge count={working}/>}
         <small>{group.sessions.length}件</small>
       </span>
     </summary>
-    <div className="secretary-worktree-sessions">
+    <div className="orca-overview-worktree-sessions">
       {group.sessions.map(renderSession)}
     </div>
   </details>;
 }
 
-export default function SecretaryWorkspace(props) {
+export default function OrcaOverview(props) {
   const [sessions,setSessions]=useState([]),[status,setStatus]=useState('loading');
-  const [archive,setArchive]=useState(false),[replyTo,setReplyTo]=useState(null);
   const [revision,refresh]=useState(0);
   const [expanded,setExpanded]=useState(null);
   const [readResults,setReadResults]=useState(loadReadResults);
@@ -150,14 +147,14 @@ export default function SecretaryWorkspace(props) {
   }
   function renderSession(session){
     return <SessionCard key={session.id} session={session} Icon={props.Icon} showWorkspace={showSessions}
-      onReply={setReplyTo} onOpenTask={props.onOpenTask} onReadResult={markResultRead}
+      onOpenTask={props.onOpenTask} onReadResult={markResultRead}
       resultRead={readResults.get(session.id)===session.action?.resultKey}/>;
   }
   useEffect(()=>{
     let live=true,timer;
     async function update(){
       try{
-        const list=await api.secretarySessions();
+        const list=await api.orcaSessionList();
         if(live){
           setSessions(list);setStatus('ready');
         }
@@ -167,24 +164,16 @@ export default function SecretaryWorkspace(props) {
     update();
     return ()=>{live=false;clearTimeout(timer);};
   },[revision,props.relatedRevision]);
-  return <>
-    <main className="main-panel secretary" aria-label="秘書エージェント" hidden={archive}>
-      <header className="main-header secretary-header">
-        <h1>秘書に相談</h1>
-        <div className="secretary-actions">
-          <button className="text-btn" onClick={()=>setArchive(true)}>依頼・送信履歴</button>
-          <button className="text-btn" onClick={props.onBack}>戻る</button>
-        </div>
+  return <main className="main-panel orca-overview" aria-label="Orca セッション">
+      <header className="main-header orca-overview-header">
+        <h1>Orca セッション</h1>
+        <button className="text-btn" onClick={props.onBack}>戻る</button>
       </header>
-      <div className="secretary-session-layout">
-        <div className="secretary-consultation" role="region" aria-label="秘書チャット">
-          <SecretaryConversation sessions={sessions} replyTo={replyTo} onClearReply={()=>setReplyTo(null)}/>
-        </div>
-        <aside className="secretary-session-panel" aria-label="Orca セッション">
-          <header className="secretary-pane-header"><div>
-            <h2>Orca セッション</h2><small>更新が新しい順</small>
+      <section className="orca-overview-session-panel" aria-label="セッション一覧">
+          <header className="orca-overview-pane-header"><div>
+            <small>更新が新しい順</small>
           </div><button className="btn small" onClick={()=>refresh(n=>n+1)}>更新</button></header>
-          <div className="project-views secretary-session-views" role="group" aria-label="Orcaセッションの表示方法">
+          <div className="project-views orca-overview-session-views" role="group" aria-label="Orcaセッションの表示方法">
             <button type="button" aria-pressed={!showSessions} onClick={()=>changeSessionView(false)}>ワークツリー別</button>
             <button type="button" aria-pressed={showSessions} onClick={()=>changeSessionView(true)}>セッション別</button>
           </div>
@@ -192,10 +181,7 @@ export default function SecretaryWorkspace(props) {
             open={expanded?.has(group.key)??index===0} onToggle={toggleGroup} Icon={props.Icon} renderSession={renderSession}/>)}
           {status==='loading'&&<p className="muted" role="status">セッションを確認中…</p>}
           {status==='ready'&&!sessions.length&&<p className="muted">表示できるOrcaセッションはありません。</p>}
-          {status!=='ready'&&status!=='loading'&&<p className="secretary-error" role="alert">{status}</p>}
-        </aside>
-      </div>
-    </main>
-    {archive&&<Secretary {...props} onBack={()=>setArchive(false)}/>}
-  </>;
+          {status!=='ready'&&status!=='loading'&&<p className="orca-overview-error" role="alert">{status}</p>}
+      </section>
+    </main>;
 }

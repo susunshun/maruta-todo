@@ -1,0 +1,39 @@
+# Orca bots対応の検証結果
+
+検証日: 2026-12-26、Apple Silicon Mac、ローカルにインストールされたOrcaを使用。
+
+## 変更
+
+- Petsを公式 `bot list` / `bot chats` / `bot work list` / `agent list` と `bot chats open --focus` に接続。Botチャットと委任中作業を監視し、既存の犬の表示・アニメーション・常駐・表示切替を維持。
+- Orca内部SQLiteによる未読取得と非公開RuntimeClientによるナビゲーションを削除。新着返信はPets内のハッシュによる確認状態として保存。
+- 秘書相談のUI、IPC、自動起動・代理送信、専用ロジックと評価・テストを削除。旧データは削除せず保持。
+- Orcaセッション一覧を独立画面に分離。⌘2、ワークツリー別／セッション別、結果の既読、関連Todo、Orcaで開く操作を維持。
+- TodoのCodex相談、依頼書の洗練、紐付け・共有・バックアップを維持。READMEと連携仕様を更新。
+
+## 成功した検証
+
+- Nodeの自動テスト: **235件成功、失敗0件**。既存のOrca操作、タスク、共有・インポート・バックアップの検証を含む。
+- Swiftモデル検証: Bot応答のデコード、通常セッションとの分離、作業中・一時停止・状態不明、閉じたチャット除外、新着返信・確認済み・更新、委任中作業のローカル限定を確認。
+- Swift実接続検証: インストール済みOrcaから**1件のBotチャットと委任中作業「作業中 1」**を取得。読み取りのみでメール送信・チャット開始なし。
+- ElectronのOrca画面検証: 秘書のUIとAPIがないこと、一覧切替、既読保存、ページ移動後の保持、関連Todoを開く操作、Orcaを開く呼び出し、JSON書き出しを隔離fixtureで確認。
+- Electronの依頼書洗練回帰検証: Quick 1問、Smart 3問、Deep 6問、Auto 3問、早期終了0問、grillingスキル指定18ターンを確認。
+- レンダラーとSwift製Petsのビルド成功。Petsのコード署名検証成功。
+- 公開なしのMacアプリ組み立て成功。`release/Maruta TODO.app` にこのワークスペースで起動可能なアプリを生成。
+- `git diff --check` 成功。セッション画面のスクリーンショットを目視確認。
+
+## 検証環境と制約
+
+セットアップ環境のPATHに `node` / `npm` がなかったため、既存の同一バージョン依存パッケージを `node_modules` の無視対象シンボリックリンクで利用し、Electron内蔵Node 24.22.1で実行しました。Electron 45.2.1、React 19.3.1、Babel 8.1.0、sql.js 1.15.2はpackage.jsonの指定と一致します。パッケージ定義・lockfileと既存の依存先は変更していません。
+
+コマンド例（通常の `node` / `npm` がある環境では仕様書の標準コマンドを使用）:
+
+```sh
+ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --test test/*.test.cjs
+ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/Electron.app/Contents/MacOS/Electron scripts/build.mjs
+node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/orca-ui-smoke.cjs
+node_modules/electron/dist/Electron.app/Contents/MacOS/Electron test/grilling-ui-smoke.cjs
+```
+
+Electron GUIテストではmacOSの `sandbox_extension_issue_file_to_process ... Operation not permitted` 警告が出ましたが、画面操作の検証は完了し終了コード0でした。Petsのドラッグ・犬種切替・視差効果などの実機GUI手動操作は今回実施せず、表示部分の既存実装維持とSwiftコンパイルで確認しています。Botチャットを実際に前面へ切り替える操作はユーザーのOrca表示を変えるため実行せず、公式CLIのhelp、実際の読み取りJSON、実装とコンパイルを確認しました。
+
+Petsの新着返信状態はOrca側の既読と同期しません。旧秘書メールによる結果はセッション履歴から再判定するため、最初に新着表示される場合があります。PRの作成、リリース公開、マージは行っていません。

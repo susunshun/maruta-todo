@@ -11,7 +11,7 @@ function ChatLink({href,children}) {
     event.preventDefault();
     try {
       if (url) await window.michi.openExternal(url);
-      else await window.michi.revealSecretaryFile(href);
+      else await window.michi.revealArtifactFile(href);
       setError('');
     } catch (e) {setError(e.message);}
   }
